@@ -11,6 +11,7 @@ import React, {
 import { ToastMessage, ToastType } from '../components/Toast';
 import { db, supabase, subscribeTable, uploadFile, uploadBase64, BUCKETS } from '../lib/supabase';
 import { newId, degreesFromLiters } from '../lib/utils';
+import { applyReferenceLevels } from '../lib/levels';
 
 // ─── Null-or-zero sanitizer ────────────────────────────────────────────────────
 // Converts empty-string or undefined to null so optional UUID / date FK columns
@@ -206,6 +207,9 @@ export interface MagasinWorker {
 
 export interface Brigade {
   id: string;
+  /** Horodatage DB (brigades.created_at) — désigne la "dernière brigade créée",
+   *  référence unique des niveaux de cuves et des index de pistolets. */
+  createdAt?: string;
   date: string;
   shift: 'Matin' | 'Soir' | 'Nuit';
   chefId: string;
@@ -428,6 +432,9 @@ export interface Expense {
 
 export interface DeliveryNote {
   id: string;
+  /** Horodatage DB (delivery_notes.created_at) — sert à savoir si l'achat de
+   *  carburant a eu lieu APRÈS la brigade de référence. */
+  createdAt?: string;
   date: string;
   supplierId: string;
   tankId: string;
@@ -1206,7 +1213,7 @@ function mapMagasinWorker(r: any): MagasinWorker {
   return { id: r.id, name: r.name, phone: r.phone, email: r.email, cin: r.cin, address: r.address, photo: r.photo_url, photoUrl: r.photo_url, status: r.status, baseSalary: +r.base_salary, hasAccess: r.has_access, username: r.username, authUserId: r.auth_user_id ?? undefined, permissions: r.permissions || {}, hireDate: r.hire_date, paymentRecord: [], acomptes: [], absences: [] };
 }
 function mapBrigade(r: any): Brigade {
-  return { id: r.id, date: r.date, shift: r.shift, chefId: r.chef_id, status: r.status, startTimestamp: r.start_timestamp, endTimestamp: r.end_timestamp, startTime: r.start_time, endTime: r.end_time, startDatetime: r.start_datetime, endDatetime: r.end_datetime, isActive: r.is_active, notes: r.notes, printedAt: r.printed_at, pompisteIds: [], startIndices: r.start_indices || {}, endIndices: r.end_indices || {}, startTankLevels: r.start_tank_levels || {}, endTankLevels: r.end_tank_levels || {}, pompisteData: r.pompiste_data || {}, pompisteAssignments: r.pompiste_assignments || [], startNozzleIndices: r.start_nozzle_indices || {}, endNozzleIndices: r.end_nozzle_indices || {}, activeNozzleIds: r.active_nozzle_ids || [], canReactivate: r.can_reactivate ?? false };
+  return { id: r.id, createdAt: r.created_at, date: r.date, shift: r.shift, chefId: r.chef_id, status: r.status, startTimestamp: r.start_timestamp, endTimestamp: r.end_timestamp, startTime: r.start_time, endTime: r.end_time, startDatetime: r.start_datetime, endDatetime: r.end_datetime, isActive: r.is_active, notes: r.notes, printedAt: r.printed_at, pompisteIds: [], startIndices: r.start_indices || {}, endIndices: r.end_indices || {}, startTankLevels: r.start_tank_levels || {}, endTankLevels: r.end_tank_levels || {}, pompisteData: r.pompiste_data || {}, pompisteAssignments: r.pompiste_assignments || [], startNozzleIndices: r.start_nozzle_indices || {}, endNozzleIndices: r.end_nozzle_indices || {}, activeNozzleIds: r.active_nozzle_ids || [], canReactivate: r.can_reactivate ?? false };
 }
 function mapBrigadeAccounting(r: any): BrigadeAccounting {
   return {
@@ -1345,7 +1352,7 @@ function mapShopSale(r: any): ShopSale {
   return { id: r.id, date: r.date, clientId: r.client_id, sellerId: r.seller_id, items: [], subtotal: +r.subtotal, tvaAmount: +r.tva_amount, total: +r.total, paymentMode: r.payment_mode, chequeNumber: r.cheque_number, bonNumber: r.bon_number, bonPhoto: r.bon_photo_url, bonPhotoUrl: r.bon_photo_url, amountPaid: +r.amount_paid, rest: +r.rest, status: r.status, notes: r.notes, printedAt: r.printed_at, invoiceImageUrl: r.invoice_image_url };
 }
 function mapDeliveryNote(r: any): DeliveryNote {
-  return { id: r.id, date: r.date, supplierId: r.supplier_id, tankId: r.tank_id, liters: +r.liters, pricePerLiter: +r.price_per_liter, status: r.status, total: +r.total, expiryDate: r.expiry_date, blNumber: r.bl_number, blDate: r.bl_date, creationDate: r.creation_date, immatriculation: r.immatriculation, driverId: r.driver_id, items: [], photos: [], payments: [] };
+  return { id: r.id, createdAt: r.created_at, date: r.date, supplierId: r.supplier_id, tankId: r.tank_id, liters: +r.liters, pricePerLiter: +r.price_per_liter, status: r.status, total: +r.total, expiryDate: r.expiry_date, blNumber: r.bl_number, blDate: r.bl_date, creationDate: r.creation_date, immatriculation: r.immatriculation, driverId: r.driver_id, items: [], photos: [], payments: [] };
 }
 function mapFuelInvoice(r: any): FuelInvoice {
   return {
@@ -1521,7 +1528,9 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       case 'DELETE_MAGASIN_WORKER': await db.deleteMagasinWorker(action.payload); break;
       case 'ADD_BRIGADE': {
         const b = action.payload;
-        await db.addBrigade({ id: b.id, date: b.date, shift: b.shift, chef_id: nz(b.chefId), status: b.status, start_timestamp: b.startTimestamp, end_timestamp: b.endTimestamp, start_time: b.startTime, end_time: b.endTime, start_datetime: nz(b.startDatetime), end_datetime: nz(b.endDatetime), is_active: b.isActive, notes: b.notes, start_indices: b.startIndices || {}, end_indices: b.endIndices || {}, start_tank_levels: b.startTankLevels || {}, end_tank_levels: b.endTankLevels || {}, pompiste_data: b.pompisteData || {}, pompiste_assignments: b.pompisteAssignments || [], start_nozzle_indices: b.startNozzleIndices || {}, end_nozzle_indices: b.endNozzleIndices || {}, active_nozzle_ids: b.activeNozzleIds || [], can_reactivate: b.canReactivate ?? false });
+        // created_at est envoyé explicitement : c'est lui qui départage la
+        // "dernière brigade créée" (référence des niveaux/index).
+        await db.addBrigade({ id: b.id, created_at: b.createdAt || new Date().toISOString(), date: b.date, shift: b.shift, chef_id: nz(b.chefId), status: b.status, start_timestamp: b.startTimestamp, end_timestamp: b.endTimestamp, start_time: b.startTime, end_time: b.endTime, start_datetime: nz(b.startDatetime), end_datetime: nz(b.endDatetime), is_active: b.isActive, notes: b.notes, start_indices: b.startIndices || {}, end_indices: b.endIndices || {}, start_tank_levels: b.startTankLevels || {}, end_tank_levels: b.endTankLevels || {}, pompiste_data: b.pompisteData || {}, pompiste_assignments: b.pompisteAssignments || [], start_nozzle_indices: b.startNozzleIndices || {}, end_nozzle_indices: b.endNozzleIndices || {}, active_nozzle_ids: b.activeNozzleIds || [], can_reactivate: b.canReactivate ?? false });
         if (b.pompisteIds?.length) await supabase.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid })));
         break;
       }
@@ -1743,7 +1752,9 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       case 'DELETE_SHOP_SALE': await db.deleteShopSale(action.payload); break;
       case 'ADD_DELIVERY_NOTE': {
         const d = action.payload;
-        await db.addDeliveryNote({ id: d.id, date: d.date, supplier_id: nz(d.supplierId), tank_id: nz(d.tankId), liters: d.liters, price_per_liter: d.pricePerLiter, status: d.status, total: d.total, expiry_date: nz(d.expiryDate), bl_number: d.blNumber ?? null, bl_date: nz(d.blDate), creation_date: nz(d.creationDate), immatriculation: d.immatriculation ?? null, driver_id: nz(d.driverId) });
+        // created_at explicite : il détermine si l'achat de carburant est
+        // postérieur à la brigade de référence (src/lib/levels.ts).
+        await db.addDeliveryNote({ id: d.id, created_at: d.createdAt || new Date().toISOString(), date: d.date, supplier_id: nz(d.supplierId), tank_id: nz(d.tankId), liters: d.liters, price_per_liter: d.pricePerLiter, status: d.status, total: d.total, expiry_date: nz(d.expiryDate), bl_number: d.blNumber ?? null, bl_date: nz(d.blDate), creation_date: nz(d.creationDate), immatriculation: d.immatriculation ?? null, driver_id: nz(d.driverId) });
         if (d.items?.length) {
           const { error: itemsErr } = await supabase.from('delivery_note_items').insert(d.items.map(it => ({ id: it.id, delivery_note_id: d.id, tank_id: nz(it.tankId), liters: it.liters, price_per_liter: it.pricePerLiter, total: it.total })));
           if (itemsErr) throw new Error(`INSERT delivery_note_items: ${itemsErr.message}`);
@@ -2692,8 +2703,23 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     });
   }, [dispatch]);
 
+  // ── Niveaux / index de référence ──────────────────────────────────────────
+  // Les cuves et les pistolets sont affichés d'après la DERNIÈRE BRIGADE CRÉÉE
+  // (+ les achats de carburant enregistrés depuis). Voir src/lib/levels.ts.
+  // La projection est faite ici, une seule fois : aucune page ne peut donc
+  // afficher une valeur qui aurait dérivé à cause d'une écriture parasite.
+  const referenceLevels = useMemo(
+    () => applyReferenceLevels(state),
+    [state.tanks, state.pumps, state.pumpNozzles, state.brigades, state.deliveryNotes, state.settings.conversionTables],
+  );
+
+  const viewState = useMemo<AppState>(
+    () => ({ ...state, ...referenceLevels }),
+    [state, referenceLevels],
+  );
+
   return (
-    <StateContext.Provider value={state}>
+    <StateContext.Provider value={viewState}>
       <DispatchContext.Provider value={syncedDispatch}>
         {children}
       </DispatchContext.Provider>

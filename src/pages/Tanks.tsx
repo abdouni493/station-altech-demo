@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Plus, Edit2, Trash2, History, Calculator, AlertCircle,
   X, ChevronDown, Droplets, Database, Settings2, ArrowRight, Percent
@@ -6,6 +6,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { cn, litersFromDegrees, degreesFromLiters, newId } from "@/src/lib/utils";
 import { useAppState, useAppDispatch, useModulePermission, Tank, FuelType } from "../store/AppContext";
+import { correctTankReference, getReferenceBrigade } from "@/src/lib/levels";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
 
@@ -22,9 +23,9 @@ const fuelColors: Record<string, { bg: string; text: string; bar: string }> = {
 
 // ── TankCard ─────────────────────────────────────────────────────────────────
 const TankCard = ({ tank, settings, onEdit, onDelete, onHistory, onConverter, onGplCalc, canEdit = true, canDelete = true }: any) => {
-  // `current` is the authoritative level: every writer (modal save, calcul GPL,
-  // livraisons RPC, clôture brigade, inventaire, saisie manuelle) persists it,
-  // whereas `degrees` can lag (manual level outside the curve, inventaire).
+  // `current` arrive déjà résolu par le store : relevé de la DERNIÈRE BRIGADE
+  // CRÉÉE + les litres achetés (bons de livraison) enregistrés depuis.
+  // Voir src/lib/levels.ts — aucune autre opération ne peut le faire bouger.
   const displayLiters = tank.current;
   // Guard against capacity === 0 to avoid NaN/Infinity.
   const pct = tank.capacity > 0
@@ -552,6 +553,18 @@ const Tanks = () => {
   const filtered = tanks.filter(t => filterType === "all" || t.type === filterType);
   const criticalCount = tanks.filter(t => t.current < t.alertThreshold).length;
 
+  // Le niveau affiché provient de la dernière brigade créée. Une correction
+  // manuelle doit donc AUSSI corriger le relevé de cette brigade, sinon
+  // l'affichage la réécraserait immédiatement.
+  const refBrigade = useMemo(() => getReferenceBrigade(brigades), [brigades]);
+  const setTankLevel = useCallback((tank: Tank, liters: number, degrees: number) => {
+    dispatch({ type: "UPDATE_TANK", payload: { ...tank, current: liters, degrees } });
+    const patched = correctTankReference(
+      refBrigade, tank, liters, degrees, deliveryNotes, settings.conversionTables,
+    );
+    if (patched) dispatch({ type: "UPDATE_BRIGADE", payload: patched });
+  }, [dispatch, refBrigade, deliveryNotes, settings.conversionTables]);
+
   const handleSave = (form: any) => {
     // ── Validation ──────────────────────────────────────────────────────────
     if (!String(form.name ?? "").trim()) {
@@ -569,7 +582,13 @@ const Tanks = () => {
 
     // ── Persist ─────────────────────────────────────────────────────────────
     if (editTank) {
-      dispatch({ type: "UPDATE_TANK", payload: { ...editTank, ...form } });
+      const merged = { ...editTank, ...form } as Tank;
+      dispatch({ type: "UPDATE_TANK", payload: merged });
+      // Le niveau saisi devient le nouveau relevé de référence.
+      const patched = correctTankReference(
+        refBrigade, merged, merged.current, merged.degrees, deliveryNotes, settings.conversionTables,
+      );
+      if (patched) dispatch({ type: "UPDATE_BRIGADE", payload: patched });
     } else {
       // newId() produces a valid UUID, required by the Postgres UUID column.
       dispatch({ type: "ADD_TANK", payload: { id: newId(), ...form } });
@@ -672,7 +691,7 @@ const Tanks = () => {
             onClose={() => setGplCalcTank(null)}
             onApply={(liters: number) => {
               const pct = gplCalcTank.capacity > 0 ? (liters / gplCalcTank.capacity) * 100 : 0;
-              dispatch({ type: 'UPDATE_TANK', payload: { ...gplCalcTank, current: liters, degrees: pct } });
+              setTankLevel(gplCalcTank, liters, pct);
               dispatch({ type: 'ADD_TOAST', payload: { type: 'success', message: `Niveau de ${gplCalcTank.name} mis à jour: ${liters.toLocaleString(undefined, { maximumFractionDigits: 0 })} L` } });
             }}
           />

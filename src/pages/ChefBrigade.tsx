@@ -316,36 +316,11 @@ const ChefBrigade = () => {
       startTankLevels
     };
 
+    // Les relevés d'ouverture vivent UNIQUEMENT dans la brigade
+    // (startIndices / startTankLevels). On n'écrit plus dans `pumps` ni dans
+    // `tanks` : l'affichage est dérivé de la dernière brigade créée
+    // (src/lib/levels.ts), donc une activation ne doit rien déplacer d'autre.
     dispatch({ type: "UPDATE_BRIGADE", payload: updatedBrigade });
-
-    // Update pump indices
-    brigadePumps.forEach(pump => {
-      const startIndex = activateIndices[pump.id];
-      if (startIndex !== undefined) {
-        dispatch({
-          type: "UPDATE_PUMP",
-          payload: {
-            ...pump,
-            currentBrigadeStartIndex: startIndex
-          }
-        });
-      }
-    });
-
-    // Update tank levels
-    Object.entries(startTankLevels).forEach(([tankId, level]) => {
-      const tank = tanks.find(t => t.id === tankId);
-      if (tank) {
-        dispatch({
-          type: "UPDATE_TANK",
-          payload: {
-            ...tank,
-            degrees: level.degrees,
-            current: level.liters
-          }
-        });
-      }
-    });
 
     toast.success("La brigade a été activée avec succès !");
     setShowActivateModal(false);
@@ -365,8 +340,11 @@ const ChefBrigade = () => {
 
     const initialEndIndices: Record<string, string> = {};
     brigadePumps.forEach(p => {
+      // Pré-rempli avec l'index de DÉBUT : le chef saisit le relevé réel.
+      // (Auparavant un "+100" de démonstration faisait bouger les index tout
+      //  seuls à chaque clôture.)
       const start = brigade.startIndices?.[p.id] ?? p.lastIndex ?? 0;
-      initialEndIndices[p.id] = (start + 100).toString(); // default mock increment
+      initialEndIndices[p.id] = start.toString();
     });
 
     const initialCollections: Record<string, { cash: string; bons: string; cheques: string }> = {};
@@ -493,35 +471,9 @@ const ChefBrigade = () => {
       pompisteData: closingCalculations.pompistesReport
     };
 
-    // Update pumps last index values and clear brigade start indices
-    brigadePumps.forEach(p => {
-      const indexVal = endIndices[p.id];
-      if (indexVal !== undefined) {
-        dispatch({
-          type: "UPDATE_PUMP",
-          payload: {
-            ...p,
-            lastIndex: indexVal,
-            currentBrigadeStartIndex: undefined
-          }
-        });
-      }
-    });
-
-    // Update tank levels in store
-    Object.entries(endTankLevels).forEach(([tankId, level]) => {
-      const tank = tanks.find(t => t.id === tankId);
-      if (tank) {
-        dispatch({
-          type: "UPDATE_TANK",
-          payload: {
-            ...tank,
-            degrees: level.degrees,
-            current: level.liters
-          }
-        });
-      }
-    });
+    // Les relevés de clôture (endIndices / endTankLevels) sont portés par la
+    // brigade elle-même — c'est elle qui fait référence pour l'affichage des
+    // cuves et des index. Aucune écriture directe dans `pumps` / `tanks`.
 
     // Update pompistes with décalage history
     activeBrigadeForAction.pompisteIds?.forEach(pompisteId => {

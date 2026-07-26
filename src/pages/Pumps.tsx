@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Wrench,
@@ -22,6 +22,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { cn, newId, orNull } from "@/src/lib/utils";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { useAppState, useAppDispatch, useModulePermission, Pump, PumpNozzle, FuelType } from "../store/AppContext";
+import { correctNozzleReference, getReferenceBrigade } from "@/src/lib/levels";
 import toast from "react-hot-toast";
 
 const Pumps = () => {
@@ -29,6 +30,8 @@ const Pumps = () => {
   const { pumps, tanks, tracks, pumpNozzles = [], brigades = [] } = useAppState();
   const dispatch = useAppDispatch();
   const perm = useModulePermission('Pompes');
+  // Brigade de référence : les index affichés proviennent de ses relevés.
+  const refBrigade = useMemo(() => getReferenceBrigade(brigades), [brigades]);
 
   const [showModal, setShowModal] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
@@ -839,6 +842,11 @@ const Pumps = () => {
             if (!nozzleForm.name.trim()) { toast.error('Le nom du pistolet est requis.'); return; }
             if (editingNozzle) {
               dispatch({ type: 'UPDATE_NOZZLE', payload: { ...editingNozzle, name: nozzleForm.name, lastIndex: nozzleForm.lastIndex } });
+              // L'index affiché vient de la dernière brigade créée : une
+              // correction manuelle doit corriger ce relevé, sinon elle serait
+              // aussitôt réécrasée à l'affichage (src/lib/levels.ts).
+              const patched = correctNozzleReference(refBrigade, editingNozzle.id, nozzleForm.lastIndex);
+              if (patched) dispatch({ type: 'UPDATE_BRIGADE', payload: patched });
               toast.success('Pistolet mis à jour ✓');
             } else {
               const n: PumpNozzle = { id: newId(), pumpId: nozzlePump.id, name: nozzleForm.name, lastIndex: nozzleForm.lastIndex, startIndex: nozzleForm.lastIndex, status: 'Actif' };

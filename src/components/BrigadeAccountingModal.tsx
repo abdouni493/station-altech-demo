@@ -315,7 +315,16 @@ const BrigadeAccountingModal: React.FC<Props> = ({
       }});
     });
 
-    // Apply cuve corrections to brigade + tanks
+    // Corrections cuves + pistolets : elles sont TOUTES cumulées dans une
+    // seule mise à jour de la brigade. (Auparavant chaque correction partait du
+    // même `brigade` d'origine et le dernier dispatch écrasait les précédents —
+    // les niveaux/index corrigés repartaient donc silencieusement à l'ancienne
+    // valeur.) La brigade est la référence de l'affichage : c'est elle qui doit
+    // porter la correction, pas seulement `tanks` / `pump_nozzles`.
+    const brigadeCorrections: Partial<Brigade> = {};
+
+    const newEndTankLevels = { ...(brigade.endTankLevels || {}) };
+    let hadTankCorrection = false;
     tankComparison.forEach(({ tank }) => {
       const ver = cuveVer[tank.id];
       if (ver?.corrected && ver.correctedValue !== undefined) {
@@ -325,13 +334,14 @@ const BrigadeAccountingModal: React.FC<Props> = ({
           : (curve.length > 0 ? degreesFromLiters(curve, ver.correctedValue) : (brigade.endTankLevels?.[tank.id]?.degrees || 0));
 
         dispatch({ type: 'UPDATE_TANK', payload: { ...tank, current: ver.correctedValue, degrees: deg } });
-        dispatch({ type: 'UPDATE_BRIGADE', payload: { ...brigade, endTankLevels: { ...(brigade.endTankLevels || {}), [tank.id]: { degrees: deg, liters: ver.correctedValue } } } });
+        newEndTankLevels[tank.id] = { degrees: deg, liters: ver.correctedValue };
+        hadTankCorrection = true;
       }
     });
+    if (hadTankCorrection) brigadeCorrections.endTankLevels = newEndTankLevels;
 
-    // Apply nozzle corrections to brigade
-    let hadNozzleCorrection = false;
     const newEndNozzleIndices = { ...(brigade.endNozzleIndices || {}) };
+    let hadNozzleCorrection = false;
     activeNozzles.forEach(nozzle => {
       const ver = nozzleVer[nozzle.id];
       if (ver?.corrected && ver.correctedValue !== undefined) {
@@ -340,8 +350,10 @@ const BrigadeAccountingModal: React.FC<Props> = ({
         hadNozzleCorrection = true;
       }
     });
-    if (hadNozzleCorrection) {
-      dispatch({ type: 'UPDATE_BRIGADE', payload: { ...brigade, endNozzleIndices: newEndNozzleIndices } });
+    if (hadNozzleCorrection) brigadeCorrections.endNozzleIndices = newEndNozzleIndices;
+
+    if (Object.keys(brigadeCorrections).length > 0) {
+      dispatch({ type: 'UPDATE_BRIGADE', payload: { ...brigade, ...brigadeCorrections } });
     }
 
     // Assign rest décalage to the selected agent (pompiste or chef)

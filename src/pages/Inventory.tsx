@@ -9,6 +9,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId } from "@/src/lib/utils";
 import { useAppState, useAppDispatch, useModulePermission, Tank, Product, Pump, Inventory as InventoryType } from "../store/AppContext";
+import { correctTankReference, degreesForLiters, getReferenceBrigade } from "@/src/lib/levels";
 import EmptyState from "../components/EmptyState";
 import ConfirmDialog from "../components/ConfirmDialog";
 
@@ -579,9 +580,12 @@ const ComparisonView = ({ inventory, tanks, pumps, products, onAdjust, onBack, i
    MAIN COMPONENT
 ════════════════════════════════════════ */
 const Inventory = () => {
-  const { tanks, pumps, products, settings, inventories } = useAppState();
+  const { tanks, pumps, products, settings, inventories, brigades, deliveryNotes } = useAppState();
   const perm = useModulePermission('Inventaires');
   const dispatch = useAppDispatch();
+  // Les niveaux de cuves sont référencés par la dernière brigade créée :
+  // un ajustement d'inventaire doit corriger CE relevé (src/lib/levels.ts).
+  const refBrigade = useMemo(() => getReferenceBrigade(brigades), [brigades]);
 
   /* View state */
   const [view, setView]     = useState<"list" | "create" | "compare" | "detail">("list");
@@ -676,10 +680,23 @@ const Inventory = () => {
     if (!selected) return;
     setIsLoading(true);
     setTimeout(() => {
+      // Cuves : l'écart mesuré devient le nouveau relevé de référence de la
+      // dernière brigade créée — sinon l'affichage (dérivé de cette brigade)
+      // annulerait aussitôt l'ajustement. Les corrections sont cumulées dans
+      // UNE seule brigade avant d'être dispatchées.
+      let brigadePatch = refBrigade;
       selected.fuelGaps.forEach(g => {
         const t = tanks.find(t => t.id === g.tankId);
-        if (t && g.gap !== 0) dispatch({ type: "UPDATE_TANK", payload: { ...t, current: g.actualQty } });
+        if (!t || g.gap === 0) return;
+        const deg = degreesForLiters(t, g.actualQty, settings.conversionTables) ?? t.degrees;
+        dispatch({ type: "UPDATE_TANK", payload: { ...t, current: g.actualQty, degrees: deg } });
+        brigadePatch = correctTankReference(
+          brigadePatch, t, g.actualQty, deg, deliveryNotes, settings.conversionTables,
+        ) ?? brigadePatch;
       });
+      if (brigadePatch && brigadePatch !== refBrigade) {
+        dispatch({ type: "UPDATE_BRIGADE", payload: brigadePatch });
+      }
       selected.productGaps.forEach(g => {
         const p = products.find(p => p.id === g.productId);
         if (p && g.gap !== 0) dispatch({ type: "UPDATE_PRODUCT", payload: { ...p, stock: g.actualQty } });

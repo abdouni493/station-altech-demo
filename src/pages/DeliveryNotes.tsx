@@ -287,6 +287,7 @@ const DeliveryNotes = () => {
       } else {
         const newBL: DeliveryNote = {
           id: form.id,
+          createdAt: new Date().toISOString(),
           date: form.date,
           supplierId: form.supplierId,
           blNumber: form.blNumber,

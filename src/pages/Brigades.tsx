@@ -474,6 +474,10 @@ const Brigades = () => {
       const newBrigade: Brigade = {
         ...(isEdit ? editingBrigade! : {} as Brigade),
         id: brigadeId,
+        // Sur une création, on horodate tout de suite : c'est ce champ qui
+        // désigne la "dernière brigade créée" servant de référence aux niveaux
+        // de cuves et aux index de pistolets (src/lib/levels.ts).
+        createdAt: isEdit ? editingBrigade!.createdAt : new Date().toISOString(),
         date: sDate,
         shift: sType,
         chefId: chefId || undefined,
@@ -814,21 +818,9 @@ const Brigades = () => {
       }
     });
 
-    // 2. Update Tanks
-    Object.entries(endTankLevels).forEach(([tankId, level]: [string, any]) => {
-      const tank = tanks.find(t => t.id === tankId);
-      if (tank) {
-        dispatch({ type: 'UPDATE_TANK', payload: { ...tank, degrees: level.degrees, current: level.liters } });
-      }
-    });
-
-    // 3. Update Pumps
-    Object.entries(endIndices).forEach(([pumpId, index]) => {
-      const pump = pumps.find(p => p.id === pumpId);
-      if (pump) {
-        dispatch({ type: 'UPDATE_PUMP', payload: { ...pump, lastIndex: index, currentBrigadeStartIndex: undefined } });
-      }
-    });
+    // 2-3. Les niveaux de cuves et les index de fin sont enregistrés SUR la
+    // brigade (endTankLevels / endIndices) et rien d'autre : l'affichage est
+    // dérivé de la dernière brigade créée (src/lib/levels.ts).
 
     // 4. Update Brigade Status
     const closedBrigade: Brigade = {

@@ -328,7 +328,7 @@ const BonsLivraisonTab = () => {
         ], 1);
         dispatch({ type: "ADD_TOAST", payload: { type: "success", message: "Bon de livraison modifié avec succès" } });
       } else {
-        const newBL: DeliveryNote = { id: form.id, date: form.date, supplierId: form.supplierId, blNumber: form.blNumber, blDate: form.blDate, creationDate: form.creationDate, immatriculation: form.immatriculation || undefined, driverId: form.driverId || undefined, expiryDate: form.expiryDate || undefined, status: "Reçu", tankId: first.tankId, liters: first.liters, pricePerLiter: first.pricePerLiter, items, total, photos: finalPhotos, payments: [] };
+        const newBL: DeliveryNote = { id: form.id, createdAt: new Date().toISOString(), date: form.date, supplierId: form.supplierId, blNumber: form.blNumber, blDate: form.blDate, creationDate: form.creationDate, immatriculation: form.immatriculation || undefined, driverId: form.driverId || undefined, expiryDate: form.expiryDate || undefined, status: "Reçu", tankId: first.tankId, liters: first.liters, pricePerLiter: first.pricePerLiter, items, total, photos: finalPhotos, payments: [] };
         dispatch({ type: "ADD_DELIVERY_NOTE", payload: newBL });
         applyTankDeltas(items.map((i) => ({ tankId: i.tankId, liters: i.liters })), 1);
         dispatch({ type: "ADD_TOAST", payload: { type: "success", message: "Bon de livraison enregistré — Cuves mises à jour" } });
