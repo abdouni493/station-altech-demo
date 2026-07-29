@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId } from "@/src/lib/utils";
-import { uploadFile, BUCKETS } from "../lib/supabase";
+import { uploadFile, BUCKETS } from "../lib/localDb";
 import { useAppState, useAppDispatch, useModulePermission, Client, FuelType } from "../store/AppContext";
 import { useNavigate } from "react-router-dom";
 

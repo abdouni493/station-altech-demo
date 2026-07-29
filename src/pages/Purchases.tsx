@@ -28,7 +28,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { useAppState, useAppDispatch, useModulePermission, Product, Supplier, Purchase, PurchaseItem, DEFAULT_PRODUCT_UNITS } from "../store/AppContext";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { cn, newId } from "@/src/lib/utils";
-import { uploadFile, BUCKETS } from "../lib/supabase";
+import { uploadFile, BUCKETS } from "../lib/localDb";
 import { exportElementToPdf } from "../lib/pdf";
 
 const Purchases = () => {

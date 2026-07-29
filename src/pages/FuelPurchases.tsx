@@ -8,7 +8,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { cn, newId } from "@/src/lib/utils";
-import { uploadFile, BUCKETS } from "../lib/supabase";
+import { uploadFile, BUCKETS } from "../lib/localDb";
 import {
   useAppState, useAppDispatch, useModulePermission, DeliveryNote, DeliveryNoteItem, FuelInvoice, FuelReceipt,
 } from "../store/AppContext";

@@ -19,7 +19,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId } from "@/src/lib/utils";
 import { useAppState, useAppDispatch, useModulePermission, DeliveryNote, DeliveryNoteItem, Tank } from "../store/AppContext";
-import { uploadFile, BUCKETS } from "../lib/supabase";
+import { uploadFile, BUCKETS } from "../lib/localDb";
 import EmptyState from "../components/EmptyState";
 import ConfirmDialog from "../components/ConfirmDialog";
 

@@ -251,7 +251,7 @@ const Sidebar = ({ isOpen, onClose, activePath, onNavigate, onLogout, userRole, 
   const isRtl = i18n.dir() === "rtl";
   const [expandedGroups, setExpandedGroups] = useState<string[]>(["ops", "fuel", "magasin", "dashboard"]);
 
-  const { pompistes, brigadeChefs, gerants, magasinWorkers, users, settings } = useAppState();
+  const { pompistes, brigadeChefs, gerants, magasinWorkers, users, settings, currentUserName } = useAppState();
 
   // Resolve connected worker name and initial
   const connectedUser = useMemo(() => {
@@ -272,7 +272,7 @@ const Sidebar = ({ isOpen, onClose, activePath, onNavigate, onLogout, userRole, 
   const settingsPath = SETTINGS_PATH[userRole] ?? "/settings";
   const badge = roleBadge[userRole] ?? roleBadge.admin;
 
-  const displayName  = connectedUser?.name ?? (userRole === 'admin' ? 'Administrateur' : 'Utilisateur');
+  const displayName  = connectedUser?.name ?? currentUserName ?? (userRole === 'admin' ? 'Administrateur' : 'Utilisateur');
   const displayInitial = displayName.charAt(0).toUpperCase();
 
   const toggleGroup = (id: string) => {

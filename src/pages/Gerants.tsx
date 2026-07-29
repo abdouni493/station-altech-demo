@@ -10,7 +10,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId } from "@/src/lib/utils";
 import { useAppState, useAppDispatch, useModulePermission, GerantWorker, Track, BrigadeChef } from "../store/AppContext";
-import { provisionWorkerAccount } from "../lib/supabase";
+import { provisionWorkerAccount } from "../lib/localDb";
 import { emptyPermissions } from "../lib/permissionDefaults";
 
 // Username must be 3-32 chars: lowercase letters, digits, dot, underscore, hyphen

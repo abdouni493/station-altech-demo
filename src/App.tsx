@@ -10,7 +10,7 @@ import Layout from "./components/Layout";
 import { AppProvider, useAppState, useAppDispatch, UserPermissions } from "./store/AppContext";
 import { ToastContainer } from "./components/Toast";
 import { useAuth } from "./hooks/useAuth";
-import { db, supabase, BUCKETS, getPublicUrl } from "./lib/supabase";
+import { db, dbClient, BUCKETS, getPublicUrl } from "./lib/localDb";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Tanks from "./pages/Tanks";
@@ -144,13 +144,13 @@ const AppLoader = () => (
   </div>
 );
 
-// ─── DB loading overlay (shown while Supabase hydrates) ──────────────────────
+// ─── DB loading overlay (shown while the demo dataset hydrates) ─────────────
 const DbLoader = () => (
   <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/80 backdrop-blur-sm">
     <div className="flex flex-col items-center gap-4 p-8 bg-white rounded-3xl shadow-2xl">
       <div className="w-12 h-12 border-4 border-blue-100 border-t-[#003087] rounded-full animate-spin" />
       <p className="text-slate-600 font-semibold text-sm">Chargement des données...</p>
-      <p className="text-slate-400 text-xs">Connexion à la base de données Supabase</p>
+      <p className="text-slate-400 text-xs">Mode démonstration — données locales</p>
     </div>
   </div>
 );
@@ -178,7 +178,7 @@ export default function App() {
     );
   }
 
-  // Authenticated — load app with Supabase-connected state
+  // Authenticated — load the app with the local demo dataset
   return (
     <AppProvider>
       <AppContent
@@ -233,7 +233,7 @@ function AppContent({
           }
         } else {
           // Worker: resolve via RPC
-          const { data: workerRow } = await supabase.rpc('get_my_worker');
+          const { data: workerRow } = await dbClient.rpc('get_my_worker');
           if (workerRow) {
               const w = workerRow as Record<string, any>;
               const rawPhotoUrl = (w.photo_url ?? w.photo) as string | undefined;
@@ -242,7 +242,7 @@ function AppContent({
                     ? rawPhotoUrl
                     : getPublicUrl(BUCKETS.WORKER_PHOTOS, rawPhotoUrl))
                 : undefined;
-              // Use the worker's application ID (row.id), not the Supabase auth UID
+              // Use the worker's application ID (row.id), not the auth account UID
               // so subsequent lookups (permissions, connectedUser) succeed.
               const savedPerms = w.permissions as UserPermissions | null | undefined;
               const hasRealPermissions = savedPerms && Object.keys(savedPerms).length > 0;
@@ -264,7 +264,7 @@ function AppContent({
 
   return (
     <>
-      {/* Show DB loading overlay while Supabase hydrates */}
+      {/* Show DB loading overlay while the demo dataset hydrates */}
       {isLoading && <DbLoader />}
 
       <ToastContainer

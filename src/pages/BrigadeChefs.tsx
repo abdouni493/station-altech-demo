@@ -46,7 +46,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId } from "@/src/lib/utils";
 import { useAppState, useAppDispatch, useModulePermission, BrigadeChef, Pompiste, Brigade } from "../store/AppContext";
-import { provisionWorkerAccount } from "../lib/supabase";
+import { provisionWorkerAccount } from "../lib/localDb";
 import { emptyPermissions } from "../lib/permissionDefaults";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";

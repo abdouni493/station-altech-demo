@@ -9,7 +9,7 @@ import React, {
   useRef,
 } from 'react';
 import { ToastMessage, ToastType } from '../components/Toast';
-import { db, supabase, subscribeTable, uploadFile, uploadBase64, BUCKETS } from '../lib/supabase';
+import { db, dbClient, subscribeTable, uploadFile, uploadBase64, BUCKETS } from '../lib/localDb';
 import { newId, degreesFromLiters } from '../lib/utils';
 import { applyReferenceLevels } from '../lib/levels';
 
@@ -110,7 +110,7 @@ export interface Pompiste {
   cin?: string;
   address?: string;
   photo?: string;      // URL (from bucket) or base64 (legacy)
-  photoUrl?: string;   // Supabase bucket URL
+  photoUrl?: string;   // URL de la photo (data-URL en mode démo)
   status: 'Actif' | 'Inactif';
   trackId?: string;
   chefId?: string;
@@ -118,7 +118,7 @@ export interface Pompiste {
   hasAccess: boolean;
   username?: string;
   password?: string;
-  authUserId?: string; // Supabase auth.users id (null = no account yet)
+  authUserId?: string; // identifiant du compte de connexion (null = pas de compte)
   permissions?: UserPermissions;
   paymentRecord?: WorkerPaymentRecord[];
   acomptes?: Acompte[];
@@ -403,7 +403,7 @@ export interface Product {
   minStock: number;
   barcode?: string;
   image?: string;    // URL (bucket) or base64 (legacy)
-  imageUrl?: string; // Supabase bucket URL
+  imageUrl?: string; // URL de l'image (data-URL en mode démo)
   unit: string;
   brand?: string;
   brandId?: string;
@@ -742,7 +742,7 @@ export interface AppState {
   isLoading: boolean;
 }
 
-// ─── Empty initial state (data comes from Supabase) ───────────────────────────
+// ─── Empty initial state (data comes from the local demo dataset) ────────────
 export const DEFAULT_PRODUCT_UNITS = ['Pièce', 'Litre', 'Kg', 'Carton', 'Pack', 'Bidon'];
 
 const emptySettings: StationSettings = {
@@ -1168,7 +1168,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
   }
 }
 
-// ─── Supabase row → AppContext model mappers ──────────────────────────────────
+// ─── DB row → AppContext model mappers ────────────────────────────────────────
 
 function mapTank(r: any): Tank {
   return { id: r.id, name: r.name, type: r.type, capacity: +r.capacity, current: +r.current, degrees: +r.degrees, alertThreshold: +r.alert_threshold, notes: r.notes };
@@ -1235,7 +1235,7 @@ async function loadBrigadeAccountingsWithJustifications(): Promise<BrigadeAccoun
   const accountingsRaw = await db.getBrigadeAccountings().catch(() => []);
   const accountings = ((accountingsRaw as any[]) || []).map(mapBrigadeAccounting);
   if (accountings.length > 0) {
-    const { data: justifRaw } = await supabase.from('brigade_accounting_justifications').select('*');
+    const { data: justifRaw } = await dbClient.from('brigade_accounting_justifications').select('*');
     ((justifRaw ?? []) as any[]).forEach((jr: any) => {
       const acct = accountings.find(a => a.id === jr.accounting_id);
       if (!acct) return;
@@ -1260,10 +1260,10 @@ async function loadBrigadeAccountingsWithJustifications(): Promise<BrigadeAccoun
 async function loadPompistesEnriched(): Promise<Pompiste[]> {
   const [rows, acomptes, absences, payments, decalage] = await Promise.all([
     db.getPompistes(),
-    supabase.from('worker_acomptes').select('*').eq('worker_type', 'pompiste').then(r => r.data ?? []),
-    supabase.from('worker_absences').select('*').eq('worker_type', 'pompiste').then(r => r.data ?? []),
-    supabase.from('worker_payment_records').select('*').eq('worker_type', 'pompiste').then(r => r.data ?? []),
-    supabase.from('pompiste_decalage_history').select('*').then(r => r.data ?? []),
+    dbClient.from('worker_acomptes').select('*').eq('worker_type', 'pompiste').then(r => r.data ?? []),
+    dbClient.from('worker_absences').select('*').eq('worker_type', 'pompiste').then(r => r.data ?? []),
+    dbClient.from('worker_payment_records').select('*').eq('worker_type', 'pompiste').then(r => r.data ?? []),
+    dbClient.from('pompiste_decalage_history').select('*').then(r => r.data ?? []),
   ]);
   return (rows as any[]).map(p => {
     const m = mapPompiste(p);
@@ -1279,10 +1279,10 @@ async function loadPompistesEnriched(): Promise<Pompiste[]> {
 async function loadBrigadeChefsEnriched(): Promise<BrigadeChef[]> {
   const [rows, assignments, acomptes, absences, payments] = await Promise.all([
     db.getBrigadeChefs(),
-    supabase.from('chef_pompiste_assignments').select('chef_id, pompiste_id').then(r => r.data ?? []),
-    supabase.from('worker_acomptes').select('*').eq('worker_type', 'chef_brigade').then(r => r.data ?? []),
-    supabase.from('worker_absences').select('*').eq('worker_type', 'chef_brigade').then(r => r.data ?? []),
-    supabase.from('worker_payment_records').select('*').eq('worker_type', 'chef_brigade').then(r => r.data ?? []),
+    dbClient.from('chef_pompiste_assignments').select('chef_id, pompiste_id').then(r => r.data ?? []),
+    dbClient.from('worker_acomptes').select('*').eq('worker_type', 'chef_brigade').then(r => r.data ?? []),
+    dbClient.from('worker_absences').select('*').eq('worker_type', 'chef_brigade').then(r => r.data ?? []),
+    dbClient.from('worker_payment_records').select('*').eq('worker_type', 'chef_brigade').then(r => r.data ?? []),
   ]);
   return (rows as any[]).map(c => {
     const m = mapBrigadeChef(c);
@@ -1296,9 +1296,9 @@ async function loadBrigadeChefsEnriched(): Promise<BrigadeChef[]> {
 async function loadGerantsEnriched(): Promise<GerantWorker[]> {
   const [rows, acomptes, absences, payments] = await Promise.all([
     db.getGerants(),
-    supabase.from('worker_acomptes').select('*').eq('worker_type', 'gerant').then(r => r.data ?? []),
-    supabase.from('worker_absences').select('*').eq('worker_type', 'gerant').then(r => r.data ?? []),
-    supabase.from('worker_payment_records').select('*').eq('worker_type', 'gerant').then(r => r.data ?? []),
+    dbClient.from('worker_acomptes').select('*').eq('worker_type', 'gerant').then(r => r.data ?? []),
+    dbClient.from('worker_absences').select('*').eq('worker_type', 'gerant').then(r => r.data ?? []),
+    dbClient.from('worker_payment_records').select('*').eq('worker_type', 'gerant').then(r => r.data ?? []),
   ]);
   return (rows as any[]).map(g => {
     const m = mapGerant(g);
@@ -1311,9 +1311,9 @@ async function loadGerantsEnriched(): Promise<GerantWorker[]> {
 async function loadMagasinWorkersEnriched(): Promise<MagasinWorker[]> {
   const [rows, acomptes, absences, payments] = await Promise.all([
     db.getMagasinWorkers(),
-    supabase.from('worker_acomptes').select('*').eq('worker_type', 'magasin').then(r => r.data ?? []),
-    supabase.from('worker_absences').select('*').eq('worker_type', 'magasin').then(r => r.data ?? []),
-    supabase.from('worker_payment_records').select('*').eq('worker_type', 'magasin').then(r => r.data ?? []),
+    dbClient.from('worker_acomptes').select('*').eq('worker_type', 'magasin').then(r => r.data ?? []),
+    dbClient.from('worker_absences').select('*').eq('worker_type', 'magasin').then(r => r.data ?? []),
+    dbClient.from('worker_payment_records').select('*').eq('worker_type', 'magasin').then(r => r.data ?? []),
   ]);
   return (rows as any[]).map(w => {
     const m = mapMagasinWorker(w);
@@ -1408,28 +1408,28 @@ function mapPaymentRecord(r: any): WorkerPaymentRecord {
 
 async function cleanBrigadeDependencies(brigadeId: string): Promise<void> {
   // 1. Delete brigade_decalage_alerts for this brigade
-  await supabase.from('brigade_decalage_alerts').delete().eq('brigade_id', brigadeId);
+  await dbClient.from('brigade_decalage_alerts').delete().eq('brigade_id', brigadeId);
   // 2. Delete brigade_pompiste_assignments for this brigade
-  await supabase.from('brigade_pompiste_assignments').delete().eq('brigade_id', brigadeId);
+  await dbClient.from('brigade_pompiste_assignments').delete().eq('brigade_id', brigadeId);
   // 3. Delete pompiste_decalage_history for this brigade
-  await supabase.from('pompiste_decalage_history').delete().eq('brigade_id', brigadeId);
+  await dbClient.from('pompiste_decalage_history').delete().eq('brigade_id', brigadeId);
   // 4. Delete fuel_sales for this brigade
-  await supabase.from('fuel_sales').delete().eq('brigade_id', brigadeId);
+  await dbClient.from('fuel_sales').delete().eq('brigade_id', brigadeId);
   // 5. Delete brigade_accounting_justifications associated with this brigade's accounting
-  const { data: accountings } = await supabase.from('brigade_accounting').select('id').eq('brigade_id', brigadeId);
+  const { data: accountings } = await dbClient.from('brigade_accounting').select('id').eq('brigade_id', brigadeId);
   if (accountings && accountings.length > 0) {
     const accIds = accountings.map(a => a.id);
-    await supabase.from('brigade_accounting_justifications').delete().in('accounting_id', accIds);
+    await dbClient.from('brigade_accounting_justifications').delete().in('accounting_id', accIds);
   }
   // 6. Delete brigade_accounting rows
-  await supabase.from('brigade_accounting').delete().eq('brigade_id', brigadeId);
+  await dbClient.from('brigade_accounting').delete().eq('brigade_id', brigadeId);
 }
 
-// ─── Supabase sync function (standalone, not a hook) ─────────────────────────
+// ─── Persistence function (standalone, not a hook) ───────────────────────────
 // This is extracted here so AppProvider can wrap dispatch with it.
 // NOTE: errors are intentionally NOT caught here — they propagate to
 // syncedDispatch which shows a toast and reverts the optimistic change.
-async function syncToSupabase(action: AppAction): Promise<void> {
+async function persistAction(action: AppAction): Promise<void> {
   switch (action.type) {
       case 'ADD_TANK':
         await db.addTank({ id: action.payload.id, name: action.payload.name, type: action.payload.type, capacity: action.payload.capacity, current: action.payload.current, degrees: action.payload.degrees, alert_threshold: action.payload.alertThreshold, notes: action.payload.notes });
@@ -1440,10 +1440,10 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       case 'ADJUST_TANK_LEVELS':
         // Atomic server-side delta (SET current = current + delta) so concurrent
         // sessions can't clobber each other. Requires the adjust_tank_level RPC
-        // (supabase/migrations/tank_level_delta_rpc.sql).
+        // (simulée en mémoire dans src/lib/localDb.ts).
         for (const d of action.payload) {
           if (!d.tankId || !d.deltaLiters) continue;
-          const { error } = await supabase.rpc('adjust_tank_level', { p_tank_id: d.tankId, p_delta: d.deltaLiters });
+          const { error } = await dbClient.rpc('adjust_tank_level', { p_tank_id: d.tankId, p_delta: d.deltaLiters });
           if (error) throw new Error(`RPC adjust_tank_level: ${error.message}`);
         }
         break;
@@ -1505,11 +1505,11 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       case 'DELETE_POMPISTE': await db.deletePompiste(action.payload); break;
       case 'ADD_BRIGADE_CHEF':
         await db.addBrigadeChef({ id: action.payload.id, name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: (action.payload as any).photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, auth_user_id: action.payload.authUserId, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-        if (action.payload.pompisteIds?.length) await supabase.from('chef_pompiste_assignments').insert(action.payload.pompisteIds.map(pid => ({ chef_id: action.payload.id, pompiste_id: pid })));
+        if (action.payload.pompisteIds?.length) await dbClient.from('chef_pompiste_assignments').insert(action.payload.pompisteIds.map(pid => ({ chef_id: action.payload.id, pompiste_id: pid })));
         break;
       case 'UPDATE_BRIGADE_CHEF':
         await db.updateBrigadeChef(action.payload.id, { name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: (action.payload as any).photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, auth_user_id: action.payload.authUserId, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-        if (action.payload.pompisteIds !== undefined) { await supabase.from('chef_pompiste_assignments').delete().eq('chef_id', action.payload.id); if (action.payload.pompisteIds.length) await supabase.from('chef_pompiste_assignments').insert(action.payload.pompisteIds.map(pid => ({ chef_id: action.payload.id, pompiste_id: pid }))); }
+        if (action.payload.pompisteIds !== undefined) { await dbClient.from('chef_pompiste_assignments').delete().eq('chef_id', action.payload.id); if (action.payload.pompisteIds.length) await dbClient.from('chef_pompiste_assignments').insert(action.payload.pompisteIds.map(pid => ({ chef_id: action.payload.id, pompiste_id: pid }))); }
         break;
       case 'DELETE_BRIGADE_CHEF': await db.deleteBrigadeChef(action.payload); break;
       case 'ADD_GERANT':
@@ -1531,13 +1531,13 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         // created_at est envoyé explicitement : c'est lui qui départage la
         // "dernière brigade créée" (référence des niveaux/index).
         await db.addBrigade({ id: b.id, created_at: b.createdAt || new Date().toISOString(), date: b.date, shift: b.shift, chef_id: nz(b.chefId), status: b.status, start_timestamp: b.startTimestamp, end_timestamp: b.endTimestamp, start_time: b.startTime, end_time: b.endTime, start_datetime: nz(b.startDatetime), end_datetime: nz(b.endDatetime), is_active: b.isActive, notes: b.notes, start_indices: b.startIndices || {}, end_indices: b.endIndices || {}, start_tank_levels: b.startTankLevels || {}, end_tank_levels: b.endTankLevels || {}, pompiste_data: b.pompisteData || {}, pompiste_assignments: b.pompisteAssignments || [], start_nozzle_indices: b.startNozzleIndices || {}, end_nozzle_indices: b.endNozzleIndices || {}, active_nozzle_ids: b.activeNozzleIds || [], can_reactivate: b.canReactivate ?? false });
-        if (b.pompisteIds?.length) await supabase.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid })));
+        if (b.pompisteIds?.length) await dbClient.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid })));
         break;
       }
       case 'UPDATE_BRIGADE': {
         const b = action.payload;
         await db.updateBrigade(b.id, { date: b.date, shift: b.shift, chef_id: nz(b.chefId), status: b.status, start_timestamp: b.startTimestamp, end_timestamp: b.endTimestamp, start_time: b.startTime, end_time: b.endTime, start_datetime: nz(b.startDatetime), end_datetime: nz(b.endDatetime), is_active: b.isActive, notes: b.notes, printed_at: b.printedAt, start_indices: b.startIndices || {}, end_indices: b.endIndices || {}, start_tank_levels: b.startTankLevels || {}, end_tank_levels: b.endTankLevels || {}, pompiste_data: b.pompisteData || {}, pompiste_assignments: b.pompisteAssignments || [], start_nozzle_indices: b.startNozzleIndices || {}, end_nozzle_indices: b.endNozzleIndices || {}, active_nozzle_ids: b.activeNozzleIds || [], can_reactivate: b.canReactivate ?? false });
-        if (b.pompisteIds) { await supabase.from('brigade_pompiste_assignments').delete().eq('brigade_id', b.id); if (b.pompisteIds.length) await supabase.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid }))); }
+        if (b.pompisteIds) { await dbClient.from('brigade_pompiste_assignments').delete().eq('brigade_id', b.id); if (b.pompisteIds.length) await dbClient.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid }))); }
         break;
       }
       case 'DELETE_BRIGADE':
@@ -1548,7 +1548,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       case 'ADD_BRIGADE_DECALAGE_ALERT': {
         const al = action.payload;
         // Use upsert with ignoreDuplicates to avoid 409 conflicts when the same alert is re-dispatched
-        await supabase.from('brigade_decalage_alerts').upsert({
+        await dbClient.from('brigade_decalage_alerts').upsert({
           id: al.id, brigade_id: nz(al.brigadeId), brigade_date: al.brigadeDate,
           start_datetime: nz(al.startDatetime), end_datetime: nz(al.endDatetime),
           chef_id: nz(al.chefId), chef_name: al.chefName,
@@ -1561,10 +1561,10 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         break;
       }
       case 'DISMISS_BRIGADE_DECALAGE_ALERT':
-        await supabase.from('brigade_decalage_alerts').update({ is_dismissed: true }).eq('id', action.payload);
+        await dbClient.from('brigade_decalage_alerts').update({ is_dismissed: true }).eq('id', action.payload);
         break;
       case 'DELETE_BRIGADE_DECALAGE_ALERTS_BY_BRIGADE':
-        await supabase.from('brigade_decalage_alerts').delete().eq('brigade_id', action.payload);
+        await dbClient.from('brigade_decalage_alerts').delete().eq('brigade_id', action.payload);
         break;
       case 'ADD_BRIGADE_ACCOUNTING': {
         const a = action.payload;
@@ -1576,7 +1576,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         let lastErr: Error | null = null;
         for (let attempt = 0; attempt < 3; attempt++) {
           if (attempt > 0) await new Promise(r => setTimeout(r, 300 * attempt));
-          const { error: accErr } = await supabase.from('brigade_accounting').upsert(accountingRow, { onConflict: 'id' });
+          const { error: accErr } = await dbClient.from('brigade_accounting').upsert(accountingRow, { onConflict: 'id' });
           if (!accErr) { lastErr = null; break; }
           lastErr = new Error(`INSERT brigade_accounting: ${accErr.message}`);
         }
@@ -1606,7 +1606,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
           const tpeJustifs = a.justifications?.filter(j => j.justificationType === 'TAG' || j.justificationType === 'TPE') || [];
           if (tpeJustifs.length) {
             await Promise.all(tpeJustifs.map(j =>
-              supabase.from('tpe_transactions').insert({
+              dbClient.from('tpe_transactions').insert({
                 id: j.id,
                 brigade_id: a.brigadeId,
                 accounting_id: a.id,
@@ -1658,7 +1658,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         const a = action.payload;
         await db.updateBrigadeAccounting(a.id, { brigade_id: a.brigadeId, total_due: a.totalDue, cash_received: a.cashReceived, rest: a.rest, tank_summary: a.tankSummary || [], nozzle_summary: a.nozzleSummary || [], decalage_summary: a.decalageSummary || {}, cuve_verifications: a.cuveVerifications || {}, nozzle_verifications: a.nozzleVerifications || {}, rest_assigned_worker_type: nz(a.restAssignedWorkerType), rest_assigned_worker_id: nz(a.restAssignedWorkerId), rest_assigned_amount: a.restAssignedAmount || 0, status: a.status, created_by: a.createdBy, pompiste_summary: a.pompisteSummary || {} });
         // Re-sync justifications for this accounting (delete old, then re-insert)
-        await supabase.from('brigade_accounting_justifications').delete().eq('accounting_id', a.id);
+        await dbClient.from('brigade_accounting_justifications').delete().eq('accounting_id', a.id);
         if (a.justifications?.length) await Promise.all(a.justifications.map(j => {
           const isTPE = j.justificationType === 'TAG' || j.justificationType === 'TPE';
           return db.addBrigadeAccountingJustification({
@@ -1680,12 +1680,12 @@ async function syncToSupabase(action: AppAction): Promise<void> {
           });
         }));
         // Re-sync TAG/TPE transactions for this accounting (delete old, then re-insert)
-        await supabase.from('tpe_transactions').delete().eq('accounting_id', a.id);
+        await dbClient.from('tpe_transactions').delete().eq('accounting_id', a.id);
         {
           const tpeJustifs = a.justifications?.filter(j => j.justificationType === 'TAG' || j.justificationType === 'TPE') || [];
           if (tpeJustifs.length) {
             await Promise.all(tpeJustifs.map(j =>
-              supabase.from('tpe_transactions').insert({
+              dbClient.from('tpe_transactions').insert({
                 id: j.id,
                 brigade_id: a.brigadeId,
                 accounting_id: a.id,
@@ -1704,7 +1704,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
           }
         }
         // Re-sync décalage history for this brigade (delete old, then re-insert)
-        await supabase.from('pompiste_decalage_history').delete().eq('brigade_id', a.brigadeId);
+        await dbClient.from('pompiste_decalage_history').delete().eq('brigade_id', a.brigadeId);
         if (a.decalageSummary && Object.keys(a.decalageSummary).length > 0) {
           const decalagePromises = Object.entries(a.decalageSummary).map(([pompisteId, d]: [string, any]) => {
             if (Math.abs(d.money) < 0.01) return Promise.resolve();
@@ -1756,7 +1756,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         // postérieur à la brigade de référence (src/lib/levels.ts).
         await db.addDeliveryNote({ id: d.id, created_at: d.createdAt || new Date().toISOString(), date: d.date, supplier_id: nz(d.supplierId), tank_id: nz(d.tankId), liters: d.liters, price_per_liter: d.pricePerLiter, status: d.status, total: d.total, expiry_date: nz(d.expiryDate), bl_number: d.blNumber ?? null, bl_date: nz(d.blDate), creation_date: nz(d.creationDate), immatriculation: d.immatriculation ?? null, driver_id: nz(d.driverId) });
         if (d.items?.length) {
-          const { error: itemsErr } = await supabase.from('delivery_note_items').insert(d.items.map(it => ({ id: it.id, delivery_note_id: d.id, tank_id: nz(it.tankId), liters: it.liters, price_per_liter: it.pricePerLiter, total: it.total })));
+          const { error: itemsErr } = await dbClient.from('delivery_note_items').insert(d.items.map(it => ({ id: it.id, delivery_note_id: d.id, tank_id: nz(it.tankId), liters: it.liters, price_per_liter: it.pricePerLiter, total: it.total })));
           if (itemsErr) throw new Error(`INSERT delivery_note_items: ${itemsErr.message}`);
         }
         if (d.photos?.length) for (const url of d.photos) await db.addDeliveryNotePhoto({ delivery_note_id: d.id, photo_url: url });
@@ -1767,22 +1767,22 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         const d = action.payload;
         await db.updateDeliveryNote(d.id, { date: d.date, supplier_id: nz(d.supplierId), tank_id: nz(d.tankId), liters: d.liters, price_per_liter: d.pricePerLiter, status: d.status, total: d.total, expiry_date: nz(d.expiryDate), bl_number: d.blNumber ?? null, bl_date: nz(d.blDate), creation_date: nz(d.creationDate), immatriculation: d.immatriculation ?? null, driver_id: nz(d.driverId) });
         {
-          const { error: delErr } = await supabase.from('delivery_note_items').delete().eq('delivery_note_id', d.id);
+          const { error: delErr } = await dbClient.from('delivery_note_items').delete().eq('delivery_note_id', d.id);
           if (delErr) throw new Error(`DELETE delivery_note_items: ${delErr.message}`);
         }
         if (d.items?.length) {
-          const { error: insErr } = await supabase.from('delivery_note_items').insert(d.items.map(it => ({ id: it.id, delivery_note_id: d.id, tank_id: nz(it.tankId), liters: it.liters, price_per_liter: it.pricePerLiter, total: it.total })));
+          const { error: insErr } = await dbClient.from('delivery_note_items').insert(d.items.map(it => ({ id: it.id, delivery_note_id: d.id, tank_id: nz(it.tankId), liters: it.liters, price_per_liter: it.pricePerLiter, total: it.total })));
           if (insErr) throw new Error(`INSERT delivery_note_items: ${insErr.message}`);
         }
         // Re-sync photos so newly-attached scans persist on edit
-        await supabase.from('delivery_note_photos').delete().eq('delivery_note_id', d.id);
+        await dbClient.from('delivery_note_photos').delete().eq('delivery_note_id', d.id);
         if (d.photos?.length) for (const url of d.photos) await db.addDeliveryNotePhoto({ delivery_note_id: d.id, photo_url: url });
         break;
       }
       case 'DELETE_DELIVERY_NOTE': await db.deleteDeliveryNote(action.payload); break;
       case 'ADD_FUEL_INVOICE': {
         const fi = action.payload;
-        await supabase.from('fuel_invoices').insert({
+        await dbClient.from('fuel_invoices').insert({
           id: fi.id, invoice_number: fi.invoiceNumber, invoice_date: fi.invoiceDate,
           creation_date: fi.creationDate, reception_date: nz(fi.receptionDate),
           tva_active: fi.tvaActive, tva_rate: fi.tvaRate, subtotal: fi.subtotal,
@@ -1792,7 +1792,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
           invoice_image_url: fi.invoiceImageUrl ?? null, notes: fi.notes ?? null
         });
         if (fi.deliveryNoteIds.length > 0) {
-          await supabase.from('fuel_invoice_bls').insert(
+          await dbClient.from('fuel_invoice_bls').insert(
             fi.deliveryNoteIds.map(dnId => ({ invoice_id: fi.id, delivery_note_id: dnId }))
           );
         }
@@ -1800,7 +1800,7 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       }
       case 'UPDATE_FUEL_INVOICE': {
         const ufi = action.payload;
-        await supabase.from('fuel_invoices').update({
+        await dbClient.from('fuel_invoices').update({
           invoice_number: ufi.invoiceNumber, invoice_date: ufi.invoiceDate,
           reception_date: nz(ufi.receptionDate), tva_active: ufi.tvaActive, tva_rate: ufi.tvaRate,
           subtotal: ufi.subtotal, tva_amount: ufi.tvaAmount, total: ufi.total,
@@ -1809,27 +1809,27 @@ async function syncToSupabase(action: AppAction): Promise<void> {
           appointment_notes: ufi.appointmentNotes ?? null,
           invoice_image_url: ufi.invoiceImageUrl ?? null, notes: ufi.notes ?? null, updated_at: new Date().toISOString()
         }).eq('id', ufi.id);
-        await supabase.from('fuel_invoice_bls').delete().eq('invoice_id', ufi.id);
+        await dbClient.from('fuel_invoice_bls').delete().eq('invoice_id', ufi.id);
         if (ufi.deliveryNoteIds.length > 0) {
-          await supabase.from('fuel_invoice_bls').insert(
+          await dbClient.from('fuel_invoice_bls').insert(
             ufi.deliveryNoteIds.map(dnId => ({ invoice_id: ufi.id, delivery_note_id: dnId }))
           );
         }
         break;
       }
       case 'DELETE_FUEL_INVOICE':
-        await supabase.from('fuel_invoices').delete().eq('id', action.payload);
+        await dbClient.from('fuel_invoices').delete().eq('id', action.payload);
         break;
       case 'ADD_FUEL_RECEIPT': {
         const fr = action.payload;
-        await supabase.from('fuel_receipts').insert({
+        await dbClient.from('fuel_receipts').insert({
           id: fr.id, receipt_number: fr.receiptNumber, receipt_date: fr.receiptDate,
           creation_date: fr.creationDate, total_invoiced: fr.totalInvoiced,
           amount_paid: fr.amountPaid, rest: fr.rest, is_debt_payment: fr.isDebtPayment,
           receipt_image_url: fr.receiptImageUrl ?? null, notes: fr.notes ?? null
         });
         if (fr.invoiceIds.length > 0) {
-          await supabase.from('fuel_receipt_invoices').insert(
+          await dbClient.from('fuel_receipt_invoices').insert(
             fr.invoiceIds.map(invId => ({ receipt_id: fr.id, invoice_id: invId, amount: fr.amountPaid / fr.invoiceIds.length }))
           );
         }
@@ -1837,22 +1837,22 @@ async function syncToSupabase(action: AppAction): Promise<void> {
       }
       case 'UPDATE_FUEL_RECEIPT': {
         const ufr = action.payload;
-        await supabase.from('fuel_receipts').update({
+        await dbClient.from('fuel_receipts').update({
           receipt_number: ufr.receiptNumber, receipt_date: ufr.receiptDate,
           total_invoiced: ufr.totalInvoiced, amount_paid: ufr.amountPaid, rest: ufr.rest,
           is_debt_payment: ufr.isDebtPayment, receipt_image_url: ufr.receiptImageUrl ?? null,
           notes: ufr.notes ?? null, updated_at: new Date().toISOString()
         }).eq('id', ufr.id);
-        await supabase.from('fuel_receipt_invoices').delete().eq('receipt_id', ufr.id);
+        await dbClient.from('fuel_receipt_invoices').delete().eq('receipt_id', ufr.id);
         if (ufr.invoiceIds.length > 0) {
-          await supabase.from('fuel_receipt_invoices').insert(
+          await dbClient.from('fuel_receipt_invoices').insert(
             ufr.invoiceIds.map(invId => ({ receipt_id: ufr.id, invoice_id: invId, amount: ufr.amountPaid }))
           );
         }
         break;
       }
       case 'DELETE_FUEL_RECEIPT':
-        await supabase.from('fuel_receipts').delete().eq('id', action.payload);
+        await dbClient.from('fuel_receipts').delete().eq('id', action.payload);
         break;
       case 'ADD_PURCHASE': {
         const p = action.payload;
@@ -1910,8 +1910,8 @@ async function syncToSupabase(action: AppAction): Promise<void> {
         break;
       case 'UPDATE_PRODUCT_STOCK': {
         // maybeSingle() avoids 406 if product was concurrently deleted
-        const { data } = await supabase.from('products').select('stock, buy_price, selling_price').eq('id', action.payload.productId).maybeSingle();
-        if (data) await supabase.from('products').update({ stock: (+data.stock) + action.payload.quantity, buy_price: action.payload.buyPrice ?? data.buy_price, selling_price: action.payload.sellPrice ?? data.selling_price }).eq('id', action.payload.productId);
+        const { data } = await dbClient.from('products').select('stock, buy_price, selling_price').eq('id', action.payload.productId).maybeSingle();
+        if (data) await dbClient.from('products').update({ stock: (+data.stock) + action.payload.quantity, buy_price: action.payload.buyPrice ?? data.buy_price, selling_price: action.payload.sellPrice ?? data.selling_price }).eq('id', action.payload.productId);
         break;
       }
       case 'ADD_DRIVER': await db.addDriver({ id: action.payload.id, name: action.payload.name, status: action.payload.status ?? 'Actif', phone: action.payload.phone ?? null, email: action.payload.email ?? null, address: action.payload.address ?? null }); break;
@@ -1928,7 +1928,7 @@ const DispatchContext = createContext<React.Dispatch<AppAction> | undefined>(und
 
 // ─── refetchEntityAfterAction ─────────────────────────────────────────────────
 // After a failed write we call this to re-fetch the affected slice from
-// Supabase and dispatch HYDRATE so the optimistic change is reverted.
+// the local dataset and dispatch HYDRATE so the optimistic change is reverted.
 // Also called after successful writes on tables with sub-records (brigades,
 // shop sales, etc.) to keep related data consistent.
 
@@ -2005,8 +2005,8 @@ async function refetchEntityAfterAction(
       case 'ADD_SUPPLIER': case 'UPDATE_SUPPLIER': case 'DELETE_SUPPLIER':
       case 'ADD_SUPPLIER_PAYMENT': case 'ADD_SUPPLIER_APPOINTMENT': {
         const raw = await db.getSuppliers();
-        const apptRaw = await supabase.from('supplier_appointments').select('*').then(r => r.data ?? []);
-        const debtRaw = await supabase.from('supplier_debt_payments').select('*').then(r => r.data ?? []);
+        const apptRaw = await dbClient.from('supplier_appointments').select('*').then(r => r.data ?? []);
+        const debtRaw = await dbClient.from('supplier_debt_payments').select('*').then(r => r.data ?? []);
         const suppliers = (raw as any[]).map(s => {
           const m = mapSupplier(s);
           m.appointments = (apptRaw as any[]).filter(a => a.supplier_id === s.id).map(a => ({ id: a.id, purchaseId: a.purchase_id, date: a.date, amount: +a.amount, notes: a.notes, isPaid: a.is_paid }));
@@ -2020,8 +2020,8 @@ async function refetchEntityAfterAction(
       case 'ADD_CLIENT': case 'UPDATE_CLIENT': case 'DELETE_CLIENT':
       case 'ADD_CLIENT_PAYMENT': case 'ADD_CLIENT_APPOINTMENT': {
         const raw = await db.getClients();
-        const apptRaw = await supabase.from('client_appointments').select('*').then(r => r.data ?? []);
-        const txRaw   = await supabase.from('client_transactions').select('*').order('created_at', { ascending: false }).limit(500).then(r => r.data ?? []);
+        const apptRaw = await dbClient.from('client_appointments').select('*').then(r => r.data ?? []);
+        const txRaw   = await dbClient.from('client_transactions').select('*').order('created_at', { ascending: false }).limit(500).then(r => r.data ?? []);
         const clients = (raw as any[]).map(c => {
           const m = mapClient(c);
           m.appointments      = (apptRaw as any[]).filter(a => a.client_id === c.id).map(a => ({ id: a.id, saleId: a.sale_id, date: a.date, amount: +a.amount, notes: a.notes, isPaid: a.is_paid }));
@@ -2045,7 +2045,7 @@ async function refetchEntityAfterAction(
       // ── Brigades ──────────────────────────────────────────────────────────
       case 'ADD_BRIGADE': case 'UPDATE_BRIGADE': case 'DELETE_BRIGADE': case 'UPDATE_BRIGADE_STATUS': {
         const raw       = await db.getBrigades();
-        const assignRaw = await supabase.from('brigade_pompiste_assignments').select('brigade_id, pompiste_id').then(r => r.data ?? []);
+        const assignRaw = await dbClient.from('brigade_pompiste_assignments').select('brigade_id, pompiste_id').then(r => r.data ?? []);
         const brigades  = (raw as any[]).map(b => {
           const m = mapBrigade(b);
           m.pompisteIds = (assignRaw as any[]).filter(a => a.brigade_id === b.id).map(a => a.pompiste_id);
@@ -2056,14 +2056,14 @@ async function refetchEntityAfterAction(
       }
       // ── Fuel Sales ────────────────────────────────────────────────────────
       case 'ADD_FUEL_SALE': case 'UPDATE_FUEL_SALE': case 'DELETE_FUEL_SALE': {
-        const { data } = await supabase.from('fuel_sales').select('*').order('created_at', { ascending: false }).limit(500);
+        const { data } = await dbClient.from('fuel_sales').select('*').order('created_at', { ascending: false }).limit(500);
         dispatch({ type: 'HYDRATE', payload: { fuelSales: ((data ?? []) as any[]).map(mapFuelSale) } });
         break;
       }
       // ── Shop Sales ────────────────────────────────────────────────────────
       case 'ADD_SHOP_SALE': case 'UPDATE_SHOP_SALE': case 'DELETE_SHOP_SALE': {
-        const { data: salesData } = await supabase.from('shop_sales').select('*').order('created_at', { ascending: false }).limit(500);
-        const { data: itemsData } = await supabase.from('shop_sale_items').select('*');
+        const { data: salesData } = await dbClient.from('shop_sales').select('*').order('created_at', { ascending: false }).limit(500);
+        const { data: itemsData } = await dbClient.from('shop_sale_items').select('*');
         if (salesData) {
           const shopSales = (salesData as any[]).map(s => {
             const m = mapShopSale(s);
@@ -2077,9 +2077,9 @@ async function refetchEntityAfterAction(
       // ── Delivery Notes ────────────────────────────────────────────────────
       case 'ADD_DELIVERY_NOTE': case 'UPDATE_DELIVERY_NOTE': case 'DELETE_DELIVERY_NOTE': {
         const raw          = await db.getDeliveryNotes();
-        const photosData   = await supabase.from('delivery_note_photos').select('*').then(r => r.data ?? []);
-        const paymentsData = await supabase.from('delivery_note_payments').select('*').then(r => r.data ?? []);
-        const itemsData    = await supabase.from('delivery_note_items').select('*').then(r => r.data ?? []);
+        const photosData   = await dbClient.from('delivery_note_photos').select('*').then(r => r.data ?? []);
+        const paymentsData = await dbClient.from('delivery_note_payments').select('*').then(r => r.data ?? []);
+        const itemsData    = await dbClient.from('delivery_note_items').select('*').then(r => r.data ?? []);
         const deliveryNotes = (raw as any[]).map(d => {
           const m = mapDeliveryNote(d);
           m.photos   = (photosData as any[]).filter(p => p.delivery_note_id === d.id).map(p => p.photo_url);
@@ -2092,8 +2092,8 @@ async function refetchEntityAfterAction(
       }
       // ── Fuel Invoices ─────────────────────────────────────────────────────
       case 'ADD_FUEL_INVOICE': case 'UPDATE_FUEL_INVOICE': case 'DELETE_FUEL_INVOICE': {
-        const raw    = await supabase.from('fuel_invoices').select('*').order('created_at', { ascending: false }).limit(500).then(r => r.data ?? []);
-        const blsRaw = await supabase.from('fuel_invoice_bls').select('*').then(r => r.data ?? []);
+        const raw    = await dbClient.from('fuel_invoices').select('*').order('created_at', { ascending: false }).limit(500).then(r => r.data ?? []);
+        const blsRaw = await dbClient.from('fuel_invoice_bls').select('*').then(r => r.data ?? []);
         const fuelInvoices = (raw as any[]).map(r => {
           const m = mapFuelInvoice(r);
           m.deliveryNoteIds = (blsRaw as any[]).filter(b => b.invoice_id === r.id).map(b => b.delivery_note_id);
@@ -2104,8 +2104,8 @@ async function refetchEntityAfterAction(
       }
       // ── Fuel Receipts ─────────────────────────────────────────────────────
       case 'ADD_FUEL_RECEIPT': case 'UPDATE_FUEL_RECEIPT': case 'DELETE_FUEL_RECEIPT': {
-        const raw     = await supabase.from('fuel_receipts').select('*').order('created_at', { ascending: false }).limit(500).then(r => r.data ?? []);
-        const invsRaw = await supabase.from('fuel_receipt_invoices').select('*').then(r => r.data ?? []);
+        const raw     = await dbClient.from('fuel_receipts').select('*').order('created_at', { ascending: false }).limit(500).then(r => r.data ?? []);
+        const invsRaw = await dbClient.from('fuel_receipt_invoices').select('*').then(r => r.data ?? []);
         const fuelReceipts = (raw as any[]).map(r => {
           const m = mapFuelReceipt(r);
           m.invoiceIds = (invsRaw as any[]).filter(b => b.receipt_id === r.id).map(b => b.invoice_id);
@@ -2116,9 +2116,9 @@ async function refetchEntityAfterAction(
       }
       // ── Purchases ─────────────────────────────────────────────────────────
       case 'ADD_PURCHASE': case 'UPDATE_PURCHASE': case 'DELETE_PURCHASE': {
-        const { data: purchasesData } = await supabase.from('purchases').select('*').order('created_at', { ascending: false }).limit(500);
-        const { data: itemsData }    = await supabase.from('purchase_items').select('*');
-        const { data: paymentsData } = await supabase.from('purchase_payments').select('*');
+        const { data: purchasesData } = await dbClient.from('purchases').select('*').order('created_at', { ascending: false }).limit(500);
+        const { data: itemsData }    = await dbClient.from('purchase_items').select('*');
+        const { data: paymentsData } = await dbClient.from('purchase_payments').select('*');
         if (purchasesData) {
           const purchases = (purchasesData as any[]).map(p => {
             const m = mapPurchase(p);
@@ -2174,7 +2174,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   // hydrate is still in progress).
   const isHydrating = useRef(false);
 
-  // ── Initial hydration from Supabase (two-phase progressive loading) ────────
+  // ── Initial hydration from the local dataset (two-phase progressive load) ──
   useEffect(() => {
     if (hydrationStarted.current) return;
     hydrationStarted.current = true;
@@ -2185,29 +2185,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     async function hydrate() {
       dispatch({ type: 'SET_LOADING', payload: true });
 
-      // ── DB Connectivity diagnostic ───────────────────────────────────────
-      // Try a tiny read on startup. If it fails (RLS, wrong credentials, network)
-      // we surface a visible error instead of loading silently for 30 s.
-      {
-        const { error: connectErr } = await supabase
-          .from('station_settings')
-          .select('id')
-          .limit(1);
-        if (connectErr) {
-          console.error('[DB] Connectivity check failed:', connectErr.message, connectErr);
-          dispatch({
-            type: 'ADD_TOAST',
-            payload: {
-              type: 'error',
-              message:
-                `⚠️ Connexion à la base de données échouée: ${connectErr.message}. ` +
-                `Vérifiez vos politiques RLS Supabase et rechargez la page.`,
-            },
-          });
-        } else {
-          console.log('[DB] Connectivity check OK');
-        }
-      }
+      // Mode démo : les données proviennent de `src/lib/demoData.ts`, chargées en
+      // mémoire — il n'y a aucune connexion réseau à vérifier ici.
+      console.log('[DB] Mode démonstration — jeu de données local');
 
       // 15-second timeout guards Phase 1 only (Phase 2 uses safeQ per table)
       phase1Timeout = setTimeout(() => {
@@ -2252,8 +2232,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           db.getSuppliers(),
           db.getBrigades(),
           db.getSettings(),
-          supabase.from('brigade_pompiste_assignments').select('brigade_id, pompiste_id').then(r => r.data ?? []),
-          supabase.from('chef_pompiste_assignments').select('chef_id, pompiste_id').then(r => r.data ?? []),
+          dbClient.from('brigade_pompiste_assignments').select('brigade_id, pompiste_id').then(r => r.data ?? []),
+          dbClient.from('chef_pompiste_assignments').select('chef_id, pompiste_id').then(r => r.data ?? []),
           db.getPermissionTemplates().catch(() => []),
         ]);
 
@@ -2340,16 +2320,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         ] = await Promise.all([
           // Large tables — capped at 500 most-recent rows
           safeQ('Fuel Sales', async () => {
-            const { data, error } = await supabase.from('fuel_sales').select('*').order('created_at', { ascending: false }).limit(500);
+            const { data, error } = await dbClient.from('fuel_sales').select('*').order('created_at', { ascending: false }).limit(500);
             if (error) throw error; return data ?? [];
           }),
           safeQ('Shop Sales', async () => {
-            const { data, error } = await supabase.from('shop_sales').select('*').order('created_at', { ascending: false }).limit(500);
+            const { data, error } = await dbClient.from('shop_sales').select('*').order('created_at', { ascending: false }).limit(500);
             if (error) throw error; return data ?? [];
           }),
           safeQ('Delivery Notes', () => db.getDeliveryNotes()),
           safeQ('Purchases', async () => {
-            const { data, error } = await supabase.from('purchases').select('*').order('created_at', { ascending: false }).limit(500);
+            const { data, error } = await dbClient.from('purchases').select('*').order('created_at', { ascending: false }).limit(500);
             if (error) throw error; return data ?? [];
           }),
           safeQ('Expenses', () => db.getExpenses()),
@@ -2357,73 +2337,73 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           safeQ('Daily Reports', () => db.getDailyReports()),
           // Payroll sub-records (all workers combined)
           safeQ('Worker Acomptes', async () => {
-            const { data, error } = await supabase.from('worker_acomptes').select('*');
+            const { data, error } = await dbClient.from('worker_acomptes').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Worker Absences', async () => {
-            const { data, error } = await supabase.from('worker_absences').select('*');
+            const { data, error } = await dbClient.from('worker_absences').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Payment Records', async () => {
-            const { data, error } = await supabase.from('worker_payment_records').select('*');
+            const { data, error } = await dbClient.from('worker_payment_records').select('*');
             if (error) throw error; return data ?? [];
           }),
           // Sub-records for delivery notes / purchases / shop sales
           safeQ('DN Payments', async () => {
-            const { data, error } = await supabase.from('delivery_note_payments').select('*');
+            const { data, error } = await dbClient.from('delivery_note_payments').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('DN Photos', async () => {
-            const { data, error } = await supabase.from('delivery_note_photos').select('*');
+            const { data, error } = await dbClient.from('delivery_note_photos').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Purchase Items', async () => {
-            const { data, error } = await supabase.from('purchase_items').select('*');
+            const { data, error } = await dbClient.from('purchase_items').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Purchase Payments', async () => {
-            const { data, error } = await supabase.from('purchase_payments').select('*');
+            const { data, error } = await dbClient.from('purchase_payments').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Shop Sale Items', async () => {
-            const { data, error } = await supabase.from('shop_sale_items').select('*');
+            const { data, error } = await dbClient.from('shop_sale_items').select('*');
             if (error) throw error; return data ?? [];
           }),
           // Client / Supplier sub-records
           safeQ('Supplier Appointments', async () => {
-            const { data, error } = await supabase.from('supplier_appointments').select('*');
+            const { data, error } = await dbClient.from('supplier_appointments').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Supplier Debt Payments', async () => {
-            const { data, error } = await supabase.from('supplier_debt_payments').select('*');
+            const { data, error } = await dbClient.from('supplier_debt_payments').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Client Appointments', async () => {
-            const { data, error } = await supabase.from('client_appointments').select('*');
+            const { data, error } = await dbClient.from('client_appointments').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Client Transactions', async () => {
-            const { data, error } = await supabase.from('client_transactions').select('*').order('created_at', { ascending: false }).limit(1000);
+            const { data, error } = await dbClient.from('client_transactions').select('*').order('created_at', { ascending: false }).limit(1000);
             if (error) throw error; return data ?? [];
           }),
           safeQ('Delivery Note Items', async () => {
-            const { data, error } = await supabase.from('delivery_note_items').select('*');
+            const { data, error } = await dbClient.from('delivery_note_items').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Fuel Invoices', async () => {
-            const { data, error } = await supabase.from('fuel_invoices').select('*').order('created_at', { ascending: false }).limit(500);
+            const { data, error } = await dbClient.from('fuel_invoices').select('*').order('created_at', { ascending: false }).limit(500);
             if (error) throw error; return data ?? [];
           }),
           safeQ('Fuel Invoice BLs', async () => {
-            const { data, error } = await supabase.from('fuel_invoice_bls').select('*');
+            const { data, error } = await dbClient.from('fuel_invoice_bls').select('*');
             if (error) throw error; return data ?? [];
           }),
           safeQ('Fuel Receipts', async () => {
-            const { data, error } = await supabase.from('fuel_receipts').select('*').order('created_at', { ascending: false }).limit(500);
+            const { data, error } = await dbClient.from('fuel_receipts').select('*').order('created_at', { ascending: false }).limit(500);
             if (error) throw error; return data ?? [];
           }),
           safeQ('Fuel Receipt Invoices', async () => {
-            const { data, error } = await supabase.from('fuel_receipt_invoices').select('*');
+            const { data, error } = await dbClient.from('fuel_receipt_invoices').select('*');
             if (error) throw error; return data ?? [];
           }),
         ]);
@@ -2471,7 +2451,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         const dailyReports = (dailyReportsRaw as any[]).map(mapDailyReport);
 
         // Merge payroll sub-records into workers (reuses Phase 1 raw arrays)
-        const decalageHistoryRaw = await supabase
+        const decalageHistoryRaw = await dbClient
           .from('pompiste_decalage_history')
           .select('*')
           .then(r => r.data ?? []);
@@ -2535,14 +2515,14 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
         // Caisse TPE — TAG/TPE transactions
         const tpeRaw = await safeQ('TPE Transactions', async () => {
-          const { data, error } = await supabase.from('tpe_transactions').select('*').order('date', { ascending: false });
+          const { data, error } = await dbClient.from('tpe_transactions').select('*').order('date', { ascending: false });
           if (error) throw error; return data ?? [];
         });
         const tpeTransactions = (tpeRaw as any[]).map(mapTpeTransaction);
 
         // Brigade décalage alerts (admin dashboard)
         const alertsRaw = await safeQ('Brigade Décalage Alerts', async () => {
-          const { data, error } = await supabase.from('brigade_decalage_alerts').select('*').order('created_at', { ascending: false }).limit(200);
+          const { data, error } = await dbClient.from('brigade_decalage_alerts').select('*').order('created_at', { ascending: false }).limit(200);
           if (error) throw error; return data ?? [];
         });
         const brigadeDecalageAlerts = (alertsRaw as any[]).map(mapBrigadeDecalageAlert);
@@ -2597,8 +2577,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }, [dispatch]);
 
   // ── Realtime subscriptions ────────────────────────────────────────────────
-  // Wire up the existing subscribeTable() helper so DB changes DZDe by other
-  // sessions (or directly in the Supabase dashboard) reflect in the app live.
+  // Conservé tel quel pour rester branchable sur un vrai backend. En mode démo,
+  // subscribeTable() est inerte : les écritures locales sont déjà appliquées de
+  // façon optimiste par syncedDispatch, donc aucun rafraîchissement n'est requis.
   useEffect(() => {
     // Map each table to a lightweight re-fetch that returns the new state slice
     type SliceFn = () => Promise<Partial<AppState>>;
@@ -2618,25 +2599,25 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       expenses: async () => ({ expenses:       ((await db.getExpenses())     as any[]).map(mapExpense) }),
       brigades: async () => {
         const raw       = await db.getBrigades();
-        const assignRaw = await supabase.from('brigade_pompiste_assignments').select('brigade_id, pompiste_id').then(r => r.data ?? []);
+        const assignRaw = await dbClient.from('brigade_pompiste_assignments').select('brigade_id, pompiste_id').then(r => r.data ?? []);
         const brigadeAccountings = await loadBrigadeAccountingsWithJustifications();
         return { brigades: (raw as any[]).map(b => { const m = mapBrigade(b); m.pompisteIds = (assignRaw as any[]).filter(a => a.brigade_id === b.id).map(a => a.pompiste_id); return m; }), brigadeAccountings };
       },
       fuel_sales: async () => {
-        const { data } = await supabase.from('fuel_sales').select('*').order('created_at', { ascending: false }).limit(500);
+        const { data } = await dbClient.from('fuel_sales').select('*').order('created_at', { ascending: false }).limit(500);
         return { fuelSales: ((data ?? []) as any[]).map(mapFuelSale) };
       },
       shop_sales: async () => {
-        const { data } = await supabase.from('shop_sales').select('*').order('created_at', { ascending: false }).limit(500);
+        const { data } = await dbClient.from('shop_sales').select('*').order('created_at', { ascending: false }).limit(500);
         return { shopSales: ((data ?? []) as any[]).map(mapShopSale) };
       },
       delivery_notes: async () => {
         // Rebuild WITH sub-records — a lossy refetch here would drop `items`,
         // and later edits/deletes would then roll back only the first cuve.
         const raw          = await db.getDeliveryNotes();
-        const photosData   = await supabase.from('delivery_note_photos').select('*').then(r => r.data ?? []);
-        const paymentsData = await supabase.from('delivery_note_payments').select('*').then(r => r.data ?? []);
-        const itemsData    = await supabase.from('delivery_note_items').select('*').then(r => r.data ?? []);
+        const photosData   = await dbClient.from('delivery_note_photos').select('*').then(r => r.data ?? []);
+        const paymentsData = await dbClient.from('delivery_note_payments').select('*').then(r => r.data ?? []);
+        const itemsData    = await dbClient.from('delivery_note_items').select('*').then(r => r.data ?? []);
         const deliveryNotes = (raw as any[]).map(d => {
           const m = mapDeliveryNote(d);
           m.photos   = (photosData as any[]).filter(p => p.delivery_note_id === d.id).map(p => p.photo_url);
@@ -2647,7 +2628,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         return { deliveryNotes };
       },
       purchases: async () => {
-        const { data } = await supabase.from('purchases').select('*').order('created_at', { ascending: false }).limit(500);
+        const { data } = await dbClient.from('purchases').select('*').order('created_at', { ascending: false }).limit(500);
         return { purchases: ((data ?? []) as any[]).map(mapPurchase) };
       },
     };
@@ -2678,14 +2659,14 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   // should only be reloaded on an explicit user action (e.g. a page reload),
   // not implicitly from a token renewal.
 
-  // ── Synced dispatch: optimistic update + Supabase write ───────────────────
+  // ── Synced dispatch: optimistic update + local persistence ────────────────
   //
   // On write failure: show an error toast AND re-fetch the affected entity
   // from the DB to revert the optimistic change, so the UI reflects reality.
   const syncedDispatch = useCallback((action: AppAction): void => {
     dispatch(action); // optimistic update first — UI stays snappy
 
-    syncToSupabase(action).catch(async (err: unknown) => {
+    persistAction(action).catch(async (err: unknown) => {
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error('[syncedDispatch] DB write failed:', (action as any).type, errMsg);
 
@@ -2771,344 +2752,4 @@ export function useModulePermission(moduleId: string): UserPermission {
     if (currentUserRole === 'admin') return ALL_ALLOWED;
     return currentUserPermissions?.[moduleId] ?? NONE_ALLOWED;
   }, [currentUserRole, currentUserPermissions, moduleId]);
-}
-
-// ─── useSupabaseDispatch: alias for useAppDispatch (already synced) ───────────
-/**
- * @deprecated Use useAppDispatch() — it already syncs to Supabase.
- * Kept for backward compatibility only.
- */
-export function useSupabaseDispatch() {
-  const dispatch = useAppDispatch();
-
-  return useCallback(async (action: AppAction) => {
-    // Always update local state first (optimistic)
-    dispatch(action);
-
-    // Persist to Supabase in background
-    try {
-      switch (action.type) {
-        // ── Tanks ──────────────────────────────────────────────────────────
-        case 'ADD_TANK':
-          await db.addTank({ id: action.payload.id, name: action.payload.name, type: action.payload.type, capacity: action.payload.capacity, current: action.payload.current, degrees: action.payload.degrees, alert_threshold: action.payload.alertThreshold, notes: action.payload.notes });
-          break;
-        case 'UPDATE_TANK':
-          await db.updateTank(action.payload.id, { name: action.payload.name, type: action.payload.type, capacity: action.payload.capacity, current: action.payload.current, degrees: action.payload.degrees, alert_threshold: action.payload.alertThreshold, notes: action.payload.notes });
-          break;
-        case 'DELETE_TANK':
-          await db.deleteTank(action.payload);
-          break;
-
-        // ── Tracks ─────────────────────────────────────────────────────────
-        case 'ADD_TRACK':
-          await db.addTrack({ id: action.payload.id, name: action.payload.name });
-          break;
-        case 'UPDATE_TRACK':
-          await db.updateTrack(action.payload.id, { name: action.payload.name, updated_at: new Date().toISOString() });
-          break;
-        case 'DELETE_TRACK':
-          await db.deleteTrack(action.payload);
-          break;
-
-        // ── Pumps ──────────────────────────────────────────────────────────
-        case 'ADD_PUMP':
-          await db.addPump({ id: action.payload.id, number: action.payload.number, name: action.payload.name, tank_id: nz(action.payload.tankId), track_id: nz(action.payload.trackId), type: action.payload.type, last_index: action.payload.lastIndex, status: action.payload.status });
-          break;
-        case 'UPDATE_PUMP':
-          await db.updatePump(action.payload.id, { number: action.payload.number, name: action.payload.name, tank_id: nz(action.payload.tankId), track_id: nz(action.payload.trackId), type: action.payload.type, last_index: action.payload.lastIndex, status: action.payload.status, current_brigade_start_index: action.payload.currentBrigadeStartIndex });
-          break;
-        case 'DELETE_PUMP':
-          await db.deletePump(action.payload);
-          break;
-
-        // ── Suppliers ──────────────────────────────────────────────────────
-        case 'ADD_SUPPLIER':
-          await db.addSupplier({ id: action.payload.id, ref: action.payload.ref, name: action.payload.name, contact: action.payload.contact, phone: action.payload.phone, email: action.payload.email, address: action.payload.address, balance: action.payload.balance, total_purchases: action.payload.totalPurchases, nif: action.payload.nif, nis: action.payload.nis, article: action.payload.article, rc: action.payload.rc, type: action.payload.type });
-          break;
-        case 'UPDATE_SUPPLIER':
-          await db.updateSupplier(action.payload.id, { ref: action.payload.ref, name: action.payload.name, contact: action.payload.contact, phone: action.payload.phone, email: action.payload.email, address: action.payload.address, balance: action.payload.balance, total_purchases: action.payload.totalPurchases, nif: action.payload.nif, nis: action.payload.nis, article: action.payload.article, rc: action.payload.rc, type: action.payload.type });
-          break;
-        case 'DELETE_SUPPLIER':
-          await db.deleteSupplier(action.payload);
-          break;
-
-        // ── Clients ────────────────────────────────────────────────────────
-        case 'ADD_CLIENT':
-          await db.addClient({ id: action.payload.id, name: action.payload.name, phone: action.payload.phone, cin: action.payload.cin, email: action.payload.email, address: action.payload.address, contact_person: action.payload.contactPerson, balance: action.payload.balance, debt: action.payload.debt, credit_limit: action.payload.creditLimit, payment_delay: action.payload.paymentDelay, type: action.payload.type, payment_mode: action.payload.paymentMode, nif: action.payload.nif, nis: action.payload.nis, article: action.payload.article, rc: action.payload.rc, advance_balance: action.payload.advanceBalance ?? 0 });
-          break;
-        case 'UPDATE_CLIENT':
-          await db.updateClient(action.payload.id, { name: action.payload.name, phone: action.payload.phone, cin: action.payload.cin, email: action.payload.email, address: action.payload.address, contact_person: action.payload.contactPerson, balance: action.payload.balance, debt: action.payload.debt, credit_limit: action.payload.creditLimit, payment_delay: action.payload.paymentDelay, type: action.payload.type, payment_mode: action.payload.paymentMode, nif: action.payload.nif, nis: action.payload.nis, article: action.payload.article, rc: action.payload.rc, advance_balance: action.payload.advanceBalance ?? 0 });
-          break;
-        case 'DELETE_CLIENT':
-          await db.deleteClient(action.payload);
-          break;
-
-        // ── Products ───────────────────────────────────────────────────────
-        case 'ADD_PRODUCT':
-          await db.addProduct({ id: action.payload.id, ref: action.payload.ref, name: action.payload.name, category: action.payload.category, buy_price: action.payload.buyPrice, selling_price: action.payload.sellingPrice, stock: action.payload.stock, min_stock: action.payload.minStock, barcode: action.payload.barcode, image_url: action.payload.imageUrl || action.payload.image, unit: action.payload.unit, brand: action.payload.brand, brand_id: nz(action.payload.brandId), tva_rate: action.payload.tvaRate ?? 0 });
-          break;
-        case 'UPDATE_PRODUCT':
-          await db.updateProduct(action.payload.id, { ref: action.payload.ref, name: action.payload.name, category: action.payload.category, buy_price: action.payload.buyPrice, selling_price: action.payload.sellingPrice, stock: action.payload.stock, min_stock: action.payload.minStock, barcode: action.payload.barcode, image_url: action.payload.imageUrl || action.payload.image, unit: action.payload.unit, brand: action.payload.brand, brand_id: nz(action.payload.brandId), tva_rate: action.payload.tvaRate ?? 0 });
-          break;
-        case 'DELETE_PRODUCT':
-          await db.deleteProduct(action.payload);
-          break;
-
-        // ── Product Brands ─────────────────────────────────────────────────
-        case 'ADD_BRAND':
-          await db.addBrand({ id: action.payload.id, name: action.payload.name });
-          break;
-        case 'UPDATE_BRAND':
-          await db.updateBrand(action.payload.id, { name: action.payload.name });
-          break;
-        case 'DELETE_BRAND':
-          await db.deleteBrand(action.payload);
-          break;
-
-        // ── Pompistes ──────────────────────────────────────────────────────
-        case 'ADD_POMPISTE':
-          await db.addPompiste({ id: action.payload.id, name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, track_id: nz(action.payload.trackId), chef_id: nz(action.payload.chefId), base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          break;
-        case 'UPDATE_POMPISTE':
-          await db.updatePompiste(action.payload.id, { name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, track_id: nz(action.payload.trackId), chef_id: nz(action.payload.chefId), base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          break;
-        case 'DELETE_POMPISTE':
-          await db.deletePompiste(action.payload);
-          break;
-
-        // ── Brigade Chefs ──────────────────────────────────────────────────
-        case 'ADD_BRIGADE_CHEF':
-          await db.addBrigadeChef({ id: action.payload.id, name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          if (action.payload.pompisteIds?.length) await supabase.from('chef_pompiste_assignments').insert(action.payload.pompisteIds.map(pid => ({ chef_id: action.payload.id, pompiste_id: pid })));
-          break;
-        case 'UPDATE_BRIGADE_CHEF':
-          await db.updateBrigadeChef(action.payload.id, { name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          if (action.payload.pompisteIds !== undefined) { await supabase.from('chef_pompiste_assignments').delete().eq('chef_id', action.payload.id); if (action.payload.pompisteIds.length) await supabase.from('chef_pompiste_assignments').insert(action.payload.pompisteIds.map(pid => ({ chef_id: action.payload.id, pompiste_id: pid }))); }
-          break;
-        case 'DELETE_BRIGADE_CHEF':
-          await db.deleteBrigadeChef(action.payload);
-          break;
-
-        // ── Gérants ────────────────────────────────────────────────────────
-        case 'ADD_GERANT':
-          await db.addGerant({ id: action.payload.id, name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          break;
-        case 'UPDATE_GERANT':
-          await db.updateGerant(action.payload.id, { name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          break;
-        case 'DELETE_GERANT':
-          await db.deleteGerant(action.payload);
-          break;
-
-        // ── Magasin Workers ────────────────────────────────────────────────
-        case 'ADD_MAGASIN_WORKER':
-          await db.addMagasinWorker({ id: action.payload.id, name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          break;
-        case 'UPDATE_MAGASIN_WORKER':
-          await db.updateMagasinWorker(action.payload.id, { name: action.payload.name, phone: action.payload.phone, email: action.payload.email, cin: action.payload.cin, address: action.payload.address, photo_url: action.payload.photoUrl, status: action.payload.status, base_salary: action.payload.baseSalary, has_access: action.payload.hasAccess, username: action.payload.username, permissions: action.payload.permissions || {}, hire_date: nz(action.payload.hireDate) });
-          break;
-        case 'DELETE_MAGASIN_WORKER':
-          await db.deleteMagasinWorker(action.payload);
-          break;
-
-        // ── Brigades ───────────────────────────────────────────────────────
-        case 'ADD_BRIGADE': {
-          const b = action.payload;
-          await db.addBrigade({ id: b.id, date: b.date, shift: b.shift, chef_id: nz(b.chefId), status: b.status, start_timestamp: b.startTimestamp, end_timestamp: b.endTimestamp, start_time: b.startTime, end_time: b.endTime, start_datetime: nz(b.startDatetime), end_datetime: nz(b.endDatetime), is_active: b.isActive, notes: b.notes, start_indices: b.startIndices || {}, end_indices: b.endIndices || {}, start_tank_levels: b.startTankLevels || {}, end_tank_levels: b.endTankLevels || {}, pompiste_data: b.pompisteData || {} });
-          // Insert pompiste assignments
-          if (b.pompisteIds?.length) {
-            await supabase.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid })));
-          }
-          break;
-        }
-        case 'UPDATE_BRIGADE': {
-          const b = action.payload;
-          await db.updateBrigade(b.id, { date: b.date, shift: b.shift, chef_id: nz(b.chefId), status: b.status, start_timestamp: b.startTimestamp, end_timestamp: b.endTimestamp, start_time: b.startTime, end_time: b.endTime, start_datetime: nz(b.startDatetime), end_datetime: nz(b.endDatetime), is_active: b.isActive, notes: b.notes, printed_at: b.printedAt, start_indices: b.startIndices || {}, end_indices: b.endIndices || {}, start_tank_levels: b.startTankLevels || {}, end_tank_levels: b.endTankLevels || {}, pompiste_data: b.pompisteData || {} });
-          // Sync pompiste assignments
-          if (b.pompisteIds) {
-            await supabase.from('brigade_pompiste_assignments').delete().eq('brigade_id', b.id);
-            if (b.pompisteIds.length) {
-              await supabase.from('brigade_pompiste_assignments').insert(b.pompisteIds.map(pid => ({ brigade_id: b.id, pompiste_id: pid })));
-            }
-          }
-          break;
-        }
-        case 'DELETE_BRIGADE':
-          await cleanBrigadeDependencies(action.payload);
-          await db.deleteBrigade(action.payload);
-          break;
-        case 'UPDATE_BRIGADE_STATUS':
-          await db.updateBrigade(action.payload.brigadeId, { is_active: action.payload.isActive, status: action.payload.status });
-          break;
-
-        // ── Fuel Sales ─────────────────────────────────────────────────────
-        case 'ADD_FUEL_SALE':
-          await db.addFuelSale({ id: action.payload.id, date: action.payload.date, pump_id: action.payload.pumpId, liters: action.payload.liters, price_per_liter: action.payload.pricePerLiter, total: action.payload.total, payment_mode: action.payload.paymentMode, client_id: nz(action.payload.clientId), bon_number: action.payload.bonNumber, bon_photo_url: action.payload.bonPhotoUrl || action.payload.bonPhoto, pompiste_id: nz(action.payload.pompisteId), brigade_id: nz(action.payload.brigadeId) });
-          break;
-        case 'UPDATE_FUEL_SALE':
-          await db.updateFuelSale(action.payload.id, { pump_id: action.payload.pumpId, liters: action.payload.liters, price_per_liter: action.payload.pricePerLiter, total: action.payload.total, payment_mode: action.payload.paymentMode, client_id: nz(action.payload.clientId), bon_number: action.payload.bonNumber, bon_photo_url: action.payload.bonPhotoUrl });
-          break;
-        case 'DELETE_FUEL_SALE':
-          await db.deleteFuelSale(action.payload);
-          break;
-
-        // ── Shop Sales ─────────────────────────────────────────────────────
-        case 'ADD_SHOP_SALE': {
-          const s = action.payload;
-          await db.addShopSale({ id: s.id, date: s.date, client_id: nz(s.clientId), seller_id: nz(s.sellerId), subtotal: s.subtotal, tva_amount: s.tvaAmount ?? 0, total: s.total, payment_mode: s.paymentMode, cheque_number: s.chequeNumber, bon_number: s.bonNumber, bon_photo_url: s.bonPhotoUrl, amount_paid: s.amountPaid ?? 0, rest: s.rest ?? 0, status: s.status, notes: s.notes });
-          if (s.items?.length) {
-            await db.addShopSaleItems(s.items.map(i => ({ sale_id: s.id, product_id: i.productId, product_name: i.productName, quantity: i.quantity, price: i.price, tva: i.tva ?? 0 })));
-          }
-          break;
-        }
-        case 'UPDATE_SHOP_SALE':
-          await db.updateShopSale(action.payload.id, { subtotal: action.payload.subtotal, tva_amount: action.payload.tvaAmount, total: action.payload.total, payment_mode: action.payload.paymentMode, amount_paid: action.payload.amountPaid, rest: action.payload.rest, status: action.payload.status, notes: action.payload.notes, printed_at: action.payload.printedAt });
-          break;
-        case 'DELETE_SHOP_SALE':
-          await db.deleteShopSale(action.payload);
-          break;
-
-        // ── Delivery Notes ─────────────────────────────────────────────────
-        case 'ADD_DELIVERY_NOTE': {
-          const d = action.payload;
-          await db.addDeliveryNote({ id: d.id, date: d.date, supplier_id: nz(d.supplierId), tank_id: nz(d.tankId), liters: d.liters, price_per_liter: d.pricePerLiter, status: d.status, total: d.total, expiry_date: nz(d.expiryDate) });
-          if (d.photos?.length) {
-            for (const url of d.photos) {
-              await db.addDeliveryNotePhoto({ delivery_note_id: d.id, photo_url: url });
-            }
-          }
-          if (d.payments?.length) {
-            for (const p of d.payments) {
-              await db.addDeliveryNotePayment({ id: p.id, delivery_note_id: d.id, date: p.date, amount: p.amount, mode: p.mode, receipt_number: p.receiptNumber, receipt_photo_url: p.receiptPhoto });
-            }
-          }
-          break;
-        }
-        case 'UPDATE_DELIVERY_NOTE':
-          await db.updateDeliveryNote(action.payload.id, { date: action.payload.date, supplier_id: nz(action.payload.supplierId), tank_id: nz(action.payload.tankId), liters: action.payload.liters, price_per_liter: action.payload.pricePerLiter, status: action.payload.status, total: action.payload.total, expiry_date: nz(action.payload.expiryDate) });
-          break;
-        case 'DELETE_DELIVERY_NOTE':
-          await db.deleteDeliveryNote(action.payload);
-          break;
-
-        // ── Purchases ──────────────────────────────────────────────────────
-        case 'ADD_PURCHASE': {
-          const p = action.payload;
-          await db.addPurchase({ id: p.id, date: p.date, supplier_id: nz(p.supplierId), invoice_number: p.invoiceNumber, due_date: nz(p.dueDate), driver_id: nz(p.driverId), total: p.total, amount_paid: p.amountPaid, rest: p.rest, status: p.status, payment_mode: p.paymentMode, cheque_number: p.chequeNumber, linked_delivery_note_id: nz(p.linkedDeliveryNoteId), notes: p.notes, type: p.type, tva_rate: p.tvaRate ?? 0, tva_active: p.tvaActive ?? false, tank_id: nz(p.tankId), receipt_photo_url: p.receiptPhoto });
-          if (p.items?.length) {
-            await db.addPurchaseItems(p.items.map(i => ({ purchase_id: p.id, product_id: nz(i.productId), product_name: i.productName, quantity: i.quantity, buy_price: i.buyPrice, selling_price: i.sellingPrice, min_stock: i.minStock, unit: i.unit, total: i.total, tank_id: nz(i.tankId), tva_active: i.tvaActive ?? false, tva_rate: i.tvaRate ?? 0 })));
-          }
-          if (p.payments?.length) {
-            for (const pay of p.payments) {
-              await db.addPurchasePayment({ id: pay.id, purchase_id: p.id, date: pay.date, amount: pay.amount, mode: pay.mode, cheque_number: pay.chequeNumber, notes: pay.notes });
-            }
-          }
-          break;
-        }
-        case 'UPDATE_PURCHASE':
-          await db.updatePurchase(action.payload.id, { total: action.payload.total, amount_paid: action.payload.amountPaid, rest: action.payload.rest, status: action.payload.status, payment_mode: action.payload.paymentMode, cheque_number: action.payload.chequeNumber, notes: action.payload.notes, receipt_photo_url: action.payload.receiptPhoto });
-          break;
-        case 'DELETE_PURCHASE':
-          await db.deletePurchase(action.payload);
-          break;
-
-        // ── Expenses ───────────────────────────────────────────────────────
-        case 'ADD_EXPENSE':
-          await db.addExpense({ id: action.payload.id, date: action.payload.date, category: action.payload.category, amount: action.payload.amount, description: action.payload.description, payment_mode: action.payload.paymentMode, cheque_number: action.payload.chequeNumber, paid_by: action.payload.paidBy, recipient: action.payload.recipient, status: action.payload.status, receipt_url: action.payload.receiptUrl || action.payload.receipt, created_by: nz(action.payload.createdBy) });
-          break;
-        case 'UPDATE_EXPENSE':
-          await db.updateExpense(action.payload.id, { date: action.payload.date, category: action.payload.category, amount: action.payload.amount, description: action.payload.description, payment_mode: action.payload.paymentMode, cheque_number: action.payload.chequeNumber, paid_by: action.payload.paidBy, recipient: action.payload.recipient, status: action.payload.status, receipt_url: action.payload.receiptUrl });
-          break;
-        case 'DELETE_EXPENSE':
-          await db.deleteExpense(action.payload);
-          break;
-
-        // ── Inventories ────────────────────────────────────────────────────
-        case 'ADD_INVENTORY':
-        case 'SAVE_INVENTORY':
-          await db.addInventory({ id: action.payload.id, name: action.payload.name, description: action.payload.description, date: action.payload.date, user_name: action.payload.user, type: action.payload.type, status: action.payload.status, fuel_gaps: action.payload.fuelGaps, pump_index_gaps: action.payload.pumpIndexGaps || [], product_gaps: action.payload.productGaps, adjustment_reason: action.payload.adjustmentReason, adjusted_at: nz(action.payload.adjustedAt) });
-          break;
-        case 'UPDATE_INVENTORY':
-          await db.updateInventory(action.payload.id, { name: action.payload.name, status: action.payload.status, fuel_gaps: action.payload.fuelGaps, pump_index_gaps: action.payload.pumpIndexGaps || [], product_gaps: action.payload.productGaps, adjustment_reason: action.payload.adjustmentReason, adjusted_at: nz(action.payload.adjustedAt) });
-          break;
-        case 'DELETE_INVENTORY':
-          await db.deleteInventory(action.payload);
-          break;
-
-        // ── Daily Report ───────────────────────────────────────────────────
-        case 'ADD_DAILY_REPORT':
-          await db.addDailyReport({ id: action.payload.id, date: action.payload.date, fuel_revenue: action.payload.fuelRevenue, shop_revenue: action.payload.shopRevenue, total_expenses: action.payload.totalExpenses, cash_to_deposit: action.payload.cashToDeposit, tank_variations: action.payload.tankVariations, brigade_ids: action.payload.brigadeIds });
-          break;
-
-        // ── Settings ───────────────────────────────────────────────────────
-        case 'SET_SETTINGS':
-          await db.saveSettings({ name: action.payload.name, logo_url: action.payload.logoUrl || action.payload.logo, address: action.payload.address, phone: action.payload.phone, email: action.payload.email, fiscal_id: action.payload.fiscalId, rc: action.payload.rc, fuel_prices: action.payload.fuelPrices, conversion_tables: action.payload.conversionTables, product_categories: action.payload.productCategories, expense_categories: action.payload.expenseCategories, product_units: action.payload.productUnits || DEFAULT_PRODUCT_UNITS, decalage_positif_actif: action.payload.decalagePositifActif, decalage_negatif_actif: action.payload.decalageNegatifActif, decalage_positif_seuil: action.payload.decalagePositifSeuil ?? 0, decalage_negatif_seuil: action.payload.decalageNegatifSeuil ?? 0 });
-          break;
-
-        // ── Payroll sub-records ────────────────────────────────────────────
-        case 'UPDATE_WORKER_ACOMPTE':
-          await db.addWorkerAcompte({ id: action.payload.acompte.id, worker_type: action.payload.workerType, worker_id: action.payload.workerId, date: action.payload.acompte.date, amount: action.payload.acompte.amount, description: action.payload.acompte.description, is_paid: action.payload.acompte.isPaid, month_paid: action.payload.acompte.monthPaid });
-          break;
-        case 'UPDATE_WORKER_ABSENCE':
-          await db.addWorkerAbsence({ id: action.payload.absence.id, worker_type: action.payload.workerType, worker_id: action.payload.workerId, date: action.payload.absence.date, cost: action.payload.absence.cost, description: action.payload.absence.description, is_paid: action.payload.absence.isPaid, month_paid: action.payload.absence.monthPaid });
-          break;
-        case 'ADD_WORKER_PAYMENT':
-          await db.addWorkerPaymentRecord({ id: action.payload.payment.id, worker_type: action.payload.workerType, worker_id: action.payload.workerId, month: action.payload.payment.month, base_salary: action.payload.payment.baseSalary, total_acomptes: action.payload.payment.totalAcomptes, total_absences: action.payload.payment.totalAbsences, bonus_decalage: action.payload.payment.bonusDecalage ?? 0, retenue_decalage: action.payload.payment.retenueDecalage ?? 0, net_salary: action.payload.payment.netSalary, payment_date: action.payload.payment.paymentDate, payment_mode: action.payload.payment.paymentMode, cheque_number: action.payload.payment.chequeNumber, notes: action.payload.payment.notes, is_paid: action.payload.payment.isPaid });
-          break;
-        case 'MARK_PAYMENT_PAID':
-          await db.markPaymentPaid(action.payload.paymentId);
-          break;
-
-        // ── Supplier sub-records ───────────────────────────────────────────
-        case 'ADD_SUPPLIER_APPOINTMENT':
-          await db.addSupplierAppointment({ id: action.payload.appointment.id, supplier_id: action.payload.supplierId, purchase_id: nz(action.payload.appointment.purchaseId), date: action.payload.appointment.date, amount: action.payload.appointment.amount, notes: action.payload.appointment.notes, is_paid: action.payload.appointment.isPaid });
-          break;
-        case 'ADD_SUPPLIER_PAYMENT':
-          await db.addSupplierDebtPayment({ id: action.payload.payment.id, supplier_id: action.payload.supplierId, purchase_id: nz(action.payload.payment.purchaseId), delivery_note_id: nz(action.payload.payment.deliveryNoteId), date: action.payload.payment.date, amount: action.payload.payment.amount, total_due: action.payload.payment.totalDue, rest: action.payload.payment.rest, payment_mode: action.payload.payment.paymentMode, cheque_number: action.payload.payment.chequeNumber, notes: action.payload.payment.notes });
-          break;
-
-        // ── Client sub-records ─────────────────────────────────────────────
-        case 'ADD_CLIENT_APPOINTMENT':
-          await db.addClientAppointment({ id: action.payload.appointment.id, client_id: action.payload.clientId, sale_id: nz(action.payload.appointment.saleId), date: action.payload.appointment.date, amount: action.payload.appointment.amount, notes: action.payload.appointment.notes, is_paid: action.payload.appointment.isPaid });
-          break;
-        case 'ADD_CLIENT_PAYMENT':
-          await db.addClientTransaction({ id: action.payload.payment.id, client_id: action.payload.clientId, date: action.payload.payment.date, type: action.payload.payment.type, amount: action.payload.payment.amount, mode: action.payload.payment.mode, receipt_number: action.payload.payment.receiptNumber, receipt_photo_url: action.payload.payment.receiptPhoto, notes: action.payload.payment.notes });
-          break;
-
-        // ── Product stock ──────────────────────────────────────────────────
-        case 'UPDATE_PRODUCT_STOCK':
-          // Stock is embedded in the products table; fetch current then update
-          // maybeSingle() avoids 406 if product was concurrently deleted
-          {
-            const { data } = await supabase.from('products').select('stock, buy_price, selling_price').eq('id', action.payload.productId).maybeSingle();
-            if (data) {
-              await supabase.from('products').update({
-                stock: (+data.stock) + action.payload.quantity,
-                buy_price: action.payload.buyPrice ?? data.buy_price,
-                selling_price: action.payload.sellPrice ?? data.selling_price,
-              }).eq('id', action.payload.productId);
-            }
-          }
-          break;
-
-        // ── Drivers ────────────────────────────────────────────────────────
-        case 'ADD_DRIVER':
-          await db.addDriver({ id: action.payload.id, name: action.payload.name });
-          break;
-        case 'DELETE_DRIVER':
-          await db.deleteDriver(action.payload);
-          break;
-
-        // ── Log Activity ───────────────────────────────────────────────────
-        case 'LOG_ACTIVITY':
-          await db.addActivityLog({ user_id: action.payload.userId, action: action.payload.action, details: action.payload.details });
-          break;
-
-        default:
-          break;
-      }
-    } catch (err) {
-      console.error('Supabase sync error for action', action.type, err);
-    }
-  }, [dispatch]);
 }

@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn, litersFromDegrees } from "@/src/lib/utils";
-import { uploadFile, BUCKETS, db, supabase } from "../lib/supabase";
+import { uploadFile, BUCKETS, db } from "../lib/localDb";
 import { useAppState, useAppDispatch, TpeTransaction } from "../store/AppContext";
 import { useAuth } from "../hooks/useAuth";
 import { useNavigate } from "react-router-dom";
@@ -285,13 +285,16 @@ const Settings = () => {
       dispatch({ type: "ADD_TOAST", payload: { type: "error", message: "Les mots de passe ne correspondent pas" } });
       return;
     }
-    const { error } = await supabase.auth.updateUser({ password: profile.newPass });
-    if (error) {
-      dispatch({ type: "ADD_TOAST", payload: { type: "error", message: error.message } });
-    } else {
-      dispatch({ type: "ADD_TOAST", payload: { type: "success", message: "Mot de passe mis à jour ✓" } });
-      setProfile({ ...profile, currentPass: "", newPass: "", confirmPass: "" });
-    }
+    // Mode démonstration : les identifiants sont figés dans src/lib/demoData.ts,
+    // on ne prétend donc pas avoir changé le mot de passe.
+    dispatch({
+      type: "ADD_TOAST",
+      payload: {
+        type: "info",
+        message: "Mode démonstration : le mot de passe des comptes de démo ne peut pas être modifié.",
+      },
+    });
+    setProfile({ ...profile, currentPass: "", newPass: "", confirmPass: "" });
   };
 
   const handleProfileSave = async () => {

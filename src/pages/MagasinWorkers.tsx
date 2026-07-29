@@ -25,7 +25,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId } from "@/src/lib/utils";
 import { useAppState, useAppDispatch, useModulePermission, MagasinWorker, Track, BrigadeChef } from "../store/AppContext";
-import { provisionWorkerAccount } from "../lib/supabase";
+import { provisionWorkerAccount } from "../lib/localDb";
 import { emptyPermissions } from "../lib/permissionDefaults";
 import { useNavigate } from "react-router-dom";
 import ConfirmDialog from "../components/ConfirmDialog";

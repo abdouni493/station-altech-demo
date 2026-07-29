@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn, newId, nowDatetimeLocal, datetimeLocalToISO } from "@/src/lib/utils";
-import { uploadFile, BUCKETS } from "../lib/supabase";
+import { uploadFile, BUCKETS } from "../lib/localDb";
 import { useAppState, useAppDispatch, useModulePermission, Product, Client, ShopSale } from "../store/AppContext";
 import toast from "react-hot-toast";
 

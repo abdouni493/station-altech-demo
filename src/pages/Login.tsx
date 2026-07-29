@@ -3,10 +3,13 @@ import { useTranslation } from "react-i18next";
 import {
   Fuel, Globe, User, Lock, ArrowRight, ShieldCheck, Zap,
   BarChart3, Clock, Eye, EyeOff, UserPlus, Mail, AtSign, X,
-  CheckCircle2, AlertCircle,
+  CheckCircle2, AlertCircle, Sparkles, ChevronDown,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { signIn, signUpAdmin, signOut } from "../lib/supabase";
+import {
+  signIn, signUpAdmin, signOut, signInDemo,
+  DEMO_ACCOUNTS, DEFAULT_DEMO_ACCOUNT, DEMO_PASSWORD,
+} from "../lib/localDb";
 import { useAppState } from "../store/AppContext";
 
 type UserRole = 'admin' | 'pompiste' | 'chef_brigade' | 'gerant' | 'magasin';
@@ -38,6 +41,10 @@ const Login = ({ onLogin }: LoginProps) => {
   const [showPass, setShowPass]   = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loading, setLoading]     = useState(false);
+
+  // Connexion démo : id du compte en cours de connexion, et repli des rôles
+  const [demoLoading, setDemoLoading] = useState<string | null>(null);
+  const [showRoles, setShowRoles]     = useState(false);
 
   // Signup form state
   const [signupName, setSignupName]         = useState("");
@@ -86,7 +93,21 @@ const Login = ({ onLogin }: LoginProps) => {
     onLogin(role, result.user?.id);
   };
 
-  // ── Create admin account via Supabase auth ────────────────────────────────
+  // ── Connexion à un compte de démonstration (aucun mot de passe à saisir) ──
+  const handleDemoLogin = async (accountId: string = DEFAULT_DEMO_ACCOUNT.id) => {
+    setLoginError(null);
+    setDemoLoading(accountId);
+    const result = await signInDemo(accountId);
+    setDemoLoading(null);
+
+    if ('error' in result && result.error) {
+      setLoginError("Le compte de démonstration est indisponible.");
+      return;
+    }
+    onLogin(result.role as UserRole, result.user?.id);
+  };
+
+  // ── Create admin account (simulé en mode démonstration) ───────────────────
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupError(null);
@@ -200,7 +221,7 @@ const Login = ({ onLogin }: LoginProps) => {
             </motion.div>
           </div>
 
-          <div className="text-white/20 text-xs">© 2026 StationPro · Powered by Supabase</div>
+          <div className="text-white/20 text-xs">© 2026 StationPro · Version de démonstration</div>
         </div>
       </motion.div>
 
@@ -293,7 +314,7 @@ const Login = ({ onLogin }: LoginProps) => {
                     </div>
                   </div>
 
-                  <button type="submit" disabled={loading}
+                  <button type="submit" disabled={loading || !!demoLoading}
                     className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-black text-sm uppercase tracking-widest text-[#001f5c] transition-all duration-200 hover:shadow-xl active:scale-[0.98] disabled:opacity-70"
                     style={{ background: "linear-gradient(135deg, #FFB800 0%, #e6a000 100%)", boxShadow: "0 4px 16px rgba(255,184,0,0.4)" }}>
                     {loading ? (
@@ -304,8 +325,62 @@ const Login = ({ onLogin }: LoginProps) => {
                   </button>
                 </form>
 
+                {/* ── Connexion démonstration ─────────────────────────────── */}
+                <div className="flex items-center gap-3 my-5">
+                  <div className="flex-1 h-px bg-slate-100" />
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">ou</span>
+                  <div className="flex-1 h-px bg-slate-100" />
+                </div>
+
+                <button type="button" onClick={() => handleDemoLogin()}
+                  disabled={loading || !!demoLoading}
+                  className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-black text-sm uppercase tracking-widest text-white transition-all duration-200 hover:shadow-xl active:scale-[0.98] disabled:opacity-70"
+                  style={{ background: "linear-gradient(135deg, #003087 0%, #001f5c 100%)", boxShadow: "0 4px 16px rgba(0,48,135,0.35)" }}>
+                  {demoLoading === DEFAULT_DEMO_ACCOUNT.id ? (
+                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <><Sparkles className="w-4 h-4" /><span>Connexion Démo</span></>
+                  )}
+                </button>
+
+                <p className="text-center text-[11px] text-slate-400 mt-2.5">
+                  Accès administrateur complet · aucune inscription requise
+                </p>
+
+                {/* Autres rôles de démonstration */}
+                <button type="button" onClick={() => setShowRoles(v => !v)}
+                  className="w-full mt-3 flex items-center justify-center gap-1.5 text-[11px] font-bold text-slate-400 hover:text-slate-600 transition-colors">
+                  Essayer un autre rôle
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showRoles ? 'rotate-180' : ''}`} />
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {showRoles && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                      <div className="grid grid-cols-2 gap-2 mt-3">
+                        {DEMO_ACCOUNTS.filter(a => a.id !== DEFAULT_DEMO_ACCOUNT.id).map(account => (
+                          <button key={account.id} type="button"
+                            onClick={() => handleDemoLogin(account.id)}
+                            disabled={loading || !!demoLoading}
+                            className="flex flex-col items-start gap-0.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:border-[#003087]/40 hover:bg-slate-50 transition-all text-left disabled:opacity-60">
+                            <span className="text-xs font-bold text-slate-700">
+                              {demoLoading === account.id ? 'Connexion…' : account.label}
+                            </span>
+                            <span className="text-[10px] text-slate-400 truncate max-w-full">{account.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-center text-[10px] text-slate-300 mt-3">
+                        Tous les comptes de démo utilisent le mot de passe <span className="font-bold text-slate-400">{DEMO_PASSWORD}</span>
+                      </p>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
                 <p className="text-center text-[10px] text-slate-300 mt-5">
-                  {stationName} · Connexion sécurisée via Supabase
+                  {stationName} · Version de démonstration — données locales
                 </p>
               </div>
             </motion.div>
